@@ -126,6 +126,35 @@ data class PaneState(
     val totalSpaceBytes: Long = 0L
 )
 
+enum class ItemTransferStatus {
+    DONE,
+    SKIPPED,
+    FAILED
+}
+
+data class ItemTransferResult(
+    val sourcePath: String,
+    val destinationPath: String?,
+    val itemName: String,
+    val status: ItemTransferStatus,
+    val reason: String? = null
+)
+
+data class CopiedFileSnapshot(
+    val relativePath: String,
+    val sizeBytes: Long,
+    val lastModified: Long
+)
+
+data class TransferredItemMeta(
+    val sourcePath: String,
+    val destinationPath: String,
+    val sizeBytes: Long,
+    val lastModified: Long,
+    val isDirectory: Boolean,
+    val childFileSnapshots: List<CopiedFileSnapshot> = emptyList()
+)
+
 data class TransferRecord(
     val id: String,
     val actionMode: DropActionMode,
@@ -135,7 +164,29 @@ data class TransferRecord(
     val movedPairs: List<Pair<String, String>>,
     val totalBytes: Long,
     val timestamp: Long = System.currentTimeMillis(),
-    val canUndo: Boolean = true
+    val canUndo: Boolean = true,
+    val transferredItems: List<TransferredItemMeta> = emptyList()
+)
+
+data class TransferBatchResult(
+    val record: TransferRecord?,
+    val results: List<ItemTransferResult>,
+    val summaryMessage: String
+)
+
+data class CompressResult(
+    val archive: FileItem,
+    val skippedItems: List<String>
+)
+
+data class ImportResult(
+    val importedCount: Int,
+    val failedItems: List<String>
+)
+
+data class DeleteResult(
+    val deletedCount: Int,
+    val failedItems: List<String>
 )
 
 data class FileDetailsInfo(

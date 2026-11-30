@@ -5,20 +5,30 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
-import android.os.storage.StorageManager
 import android.os.StatFs
+import android.os.storage.StorageManager
 import android.provider.OpenableColumns
+import android.system.Os
 import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
 import com.zaswix.dualfiles.model.BreadcrumbSegment
 import com.zaswix.dualfiles.model.CategoryStorageStat
+import com.zaswix.dualfiles.model.CompressResult
+import com.zaswix.dualfiles.model.CopiedFileSnapshot
+import com.zaswix.dualfiles.model.DeleteResult
 import com.zaswix.dualfiles.model.DropActionMode
 import com.zaswix.dualfiles.model.FileCategory
 import com.zaswix.dualfiles.model.FileDetailsInfo
 import com.zaswix.dualfiles.model.FileItem
+import com.zaswix.dualfiles.model.ImportResult
+import com.zaswix.dualfiles.model.ItemTransferResult
+import com.zaswix.dualfiles.model.ItemTransferStatus
 import com.zaswix.dualfiles.model.SortOption
 import com.zaswix.dualfiles.model.StorageRoot
+import com.zaswix.dualfiles.model.TransferBatchResult
 import com.zaswix.dualfiles.model.TransferRecord
+import com.zaswix.dualfiles.model.TransferredItemMeta
+import com.zaswix.dualfiles.model.formatBytes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.BufferedInputStream
@@ -26,6 +36,8 @@ import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.nio.charset.StandardCharsets
+import java.nio.file.Files
 import java.security.MessageDigest
 import java.util.UUID
 import java.util.zip.ZipEntry
@@ -40,10 +52,77 @@ data class TrashEntry(
     val originalPath: String,
     val deletedAt: Long,
     val sizeBytes: Long,
-    val isDirectory: Boolean
+    val isDirectory: Boolean,
+    val trashDirPath: String = ""
 )
 
-class FileRepository(private val context: Context) {
+class FileRepository(
+    private val context: Context,
+    private val extraVolumeRoots: List<File> = emptyList()
+) {
+
+    companion object {
+        private const val TRASH_DIR_NAME = ".dualfiles_trash"
+        private const val META_FILE_NAME = ".meta"
+        private const val IO_BUFFER_BYTES = 64 * 1024
+        private const val CHECKSUM_VERIFY_MAX_BYTES = 32L * 1024 * 1024
+        private const val MAX_FILE_NAME_UTF8_BYTES = 255
+        private const val MAX_ZIP_ENTRIES = 10_000
+        private const val MAX_ZIP_UNCOMPRESSED_BYTES = 2L * 1024 * 1024 * 1024
+        private const val ZIP_FREE_SPACE_MARGIN_BYTES = 8L * 1024 * 1024
+        private val ILLEGAL_NAME_CHARS = setOf('/', '\\', ':', '*', '?', '"', '<', '>', '|')
+
+        /**
+         * Shared file/folder name validator used across create, rename, import, compress, and extract.
+         * Blocks '.', '..', empty/blank names, null characters, path separators, FAT-illegal chars,
+         * trailing dots/spaces, and names exceeding 255 UTF-8 bytes.
+         */
+        fun validateFileName(raw: String): String {
+            require(raw.isNotEmpty() && raw.isNotBlank()) {
+                "Name cannot be empty."
+            }
+            require(raw != "." && raw != "..") {
+                "Name cannot be '.' or '..'."
+            }
+            require('\u0000' !in raw) {
+                "Name contains invalid null character."
+            }
+            require(!raw.endsWith('.') && !raw.endsWith(' ')) {
+                "Name cannot end with a dot or space."
+            }
+            require(raw.none { it.code < 0x20 || it in ILLEGAL_NAME_CHARS }) {
+                "Name contains unsupported characters."
+            }
+            val utf8Bytes = raw.toByteArray(StandardCharsets.UTF_8).size
+            require(utf8Bytes <= MAX_FILE_NAME_UTF8_BYTES) {
+                "Name is too long ($utf8Bytes bytes; maximum is $MAX_FILE_NAME_UTF8_BYTES)."
+            }
+            return raw
+        }
+
+        fun resolveRestoredFile(parent: File, originalName: String, isDirectory: Boolean): File {
+            var candidate = File(parent, originalName)
+            if (!candidate.exists()) return candidate
+
+            var counter = 1
+            while (candidate.exists()) {
+                val suffix = if (counter == 1) " (restored)" else " (restored $counter)"
+                val nextName = if (isDirectory) {
+                    "$originalName$suffix"
+                } else {
+                    val dotIndex = originalName.lastIndexOf('.')
+                    if (dotIndex > 0) {
+                        originalName.substring(0, dotIndex) + suffix + originalName.substring(dotIndex)
+                    } else {
+                        "$originalName$suffix"
+                    }
+                }
+                candidate = File(parent, nextName)
+                counter++
+            }
+            return candidate
+        }
+    }
 
     private val baseWorkspaceDir: File by lazy {
         File(context.filesDir, "dual_storage_root").apply { mkdirs() }
@@ -84,7 +163,6 @@ class FileRepository(private val context: Context) {
     }
 
     private fun ensureCleanStandardDirectories() {
-        // Only create standard real empty directories if nothing exists yet — zero fake/demo files
         listOf("Photos", "Videos", "Documents", "Downloads").forEach { dirName ->
             File(driveADir, dirName).mkdirs()
         }
@@ -109,7 +187,6 @@ class FileRepository(private val context: Context) {
                     }
                 }
             } else {
-                // API 24-29: derive the volume root from the app's per-volume files dirs.
                 context.getExternalFilesDirs(null).drop(1).filterNotNull().forEach { f ->
                     val idx = f.absolutePath.indexOf("/Android/data")
                     if (idx > 0) {
@@ -118,7 +195,7 @@ class FileRepository(private val context: Context) {
                     }
                 }
             }
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             // A storage query must never crash the app; just show no extra volumes.
         }
         return result
@@ -147,7 +224,6 @@ class FileRepository(private val context: Context) {
             )
         )
 
-        // Include real device shared storage folders if accessible on the device
         val sharedRoot = Environment.getExternalStorageDirectory()
         if (sharedRoot != null && sharedRoot.exists()) {
             if (sharedRoot.canRead()) {
@@ -186,7 +262,6 @@ class FileRepository(private val context: Context) {
             }
         }
 
-        // Real removable volumes (SD card, USB OTG) - shown as their own roots.
         for ((title, dir) in removableVolumes()) {
             roots.add(
                 StorageRoot(
@@ -199,7 +274,6 @@ class FileRepository(private val context: Context) {
             )
         }
 
-        // Standard sub-volumes inside Drive A & Drive B
         val photosA = File(driveADir, "Photos").apply { mkdirs() }
         val videosA = File(driveADir, "Videos").apply { mkdirs() }
         val docsA = File(driveADir, "Documents").apply { mkdirs() }
@@ -256,11 +330,10 @@ class FileRepository(private val context: Context) {
         }
 
         val filtered = rawFiles.filter { file ->
-            if (!showHidden && file.name.startsWith(".")) false else true
+            showHidden || !file.name.startsWith(".")
         }.map { file ->
             file.toFileItem()
         }.filter { item ->
-            // Category chip: keep folders visible so navigation still works.
             categoryFilter == null || item.isDirectory || item.category == categoryFilter
         }
 
@@ -305,7 +378,7 @@ class FileRepository(private val context: Context) {
         return try {
             val stat = StatFs(File(path).absolutePath)
             Pair(stat.availableBytes, stat.totalBytes)
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             Pair(0L, 0L)
         }
     }
@@ -314,110 +387,328 @@ class FileRepository(private val context: Context) {
         sourcePaths: List<String>,
         targetDirPath: String,
         actionMode: DropActionMode
-    ): Result<TransferRecord> = withContext(Dispatchers.IO) {
+    ): Result<TransferBatchResult> = withContext(Dispatchers.IO) {
         runCatching {
             val targetDir = File(targetDirPath)
             require(targetDir.exists() && targetDir.isDirectory) {
                 "Target folder does not exist."
             }
+            val targetCanonical = targetDir.canonicalPath
+            val targetPrefix = canonicalPrefix(targetCanonical)
 
+            // Phase 1: Validate every item up front before modifying anything on disk.
+            val validatedSources = mutableListOf<File>()
+            val results = mutableListOf<ItemTransferResult>()
+
+            for (srcPath in sourcePaths.distinct()) {
+                val srcFile = File(srcPath)
+                if (!srcFile.exists()) {
+                    results.add(
+                        ItemTransferResult(
+                            sourcePath = srcPath,
+                            destinationPath = null,
+                            itemName = srcFile.name.ifBlank { srcPath },
+                            status = ItemTransferStatus.FAILED,
+                            reason = "Source no longer exists"
+                        )
+                    )
+                    continue
+                }
+                if (isSymlink(srcFile) && srcFile.isDirectory) {
+                    results.add(
+                        ItemTransferResult(
+                            sourcePath = srcFile.absolutePath,
+                            destinationPath = null,
+                            itemName = srcFile.name,
+                            status = ItemTransferStatus.SKIPPED,
+                            reason = "Directory symlinks are skipped"
+                        )
+                    )
+                    continue
+                }
+                val srcCanonical = srcFile.canonicalPath
+                val srcPrefix = canonicalPrefix(srcCanonical)
+                if (srcCanonical == targetCanonical || targetCanonical.startsWith(srcPrefix)) {
+                    results.add(
+                        ItemTransferResult(
+                            sourcePath = srcFile.absolutePath,
+                            destinationPath = null,
+                            itemName = srcFile.name,
+                            status = ItemTransferStatus.SKIPPED,
+                            reason = "Cannot ${actionMode.name.lowercase()} into itself"
+                        )
+                    )
+                    continue
+                }
+                if (actionMode == DropActionMode.MOVE && srcFile.parentFile?.canonicalPath == targetCanonical) {
+                    results.add(
+                        ItemTransferResult(
+                            sourcePath = srcFile.absolutePath,
+                            destinationPath = null,
+                            itemName = srcFile.name,
+                            status = ItemTransferStatus.SKIPPED,
+                            reason = "Already in folder"
+                        )
+                    )
+                    continue
+                }
+                validatedSources.add(srcFile)
+            }
+
+            // Phase 2: Execute each validated item safely; failures never corrupt source or partial dest.
             val movedPairs = mutableListOf<Pair<String, String>>()
+            val transferredMetas = mutableListOf<TransferredItemMeta>()
             val itemNames = mutableListOf<String>()
             var totalBytes = 0L
             var primarySourceParent = ""
 
-            for (srcPath in sourcePaths) {
-                val srcFile = File(srcPath)
-                if (!srcFile.exists()) continue
-
+            for (srcFile in validatedSources) {
                 if (primarySourceParent.isEmpty()) {
                     primarySourceParent = srcFile.parentFile?.name ?: "Storage"
                 }
 
-                val srcCanonical = srcFile.canonicalPath
-                val targetCanonical = targetDir.canonicalPath
-                if (srcCanonical == targetCanonical || targetCanonical.startsWith("$srcCanonical${File.separator}")) {
-                    throw IllegalArgumentException("Cannot ${actionMode.name.lowercase()} folder '${srcFile.name}' into itself.")
-                }
-
-                if (actionMode == DropActionMode.MOVE && srcFile.parentFile?.canonicalPath == targetCanonical) {
-                    throw IllegalArgumentException("'${srcFile.name}' is already in ${targetDir.name}.")
-                }
-
                 val destinationFile = resolveDestinationFile(targetDir, srcFile.name)
-                val itemSize = computeSizeRecursively(srcFile)
+                val outcome = runCatching {
+                    val itemBytes = computeSizeRecursively(srcFile)
+                    val sameVol = isSameVolume(srcFile, targetDir)
+                    val copiedSnapshots = mutableListOf<CopiedFileSnapshot>()
 
-                if (actionMode == DropActionMode.MOVE) {
-                    val renamedImmediately = srcFile.renameTo(destinationFile)
-                    if (!renamedImmediately) {
-                        srcFile.copyRecursively(destinationFile, overwrite = true)
-                        srcFile.deleteRecursively()
+                    if (actionMode == DropActionMode.MOVE && sameVol) {
+                        check(!destinationFile.exists()) { "Destination already exists." }
+                        if (!srcFile.renameTo(destinationFile)) {
+                            copySafelyViaPart(srcFile, destinationFile, copiedSnapshots)
+                            if (!deleteRecursivelyChecked(srcFile)) {
+                                throw IllegalStateException(
+                                    "Copied to ${destinationFile.name}, but could not remove source."
+                                )
+                            }
+                        }
+                    } else {
+                        copySafelyViaPart(srcFile, destinationFile, copiedSnapshots)
+                        if (actionMode == DropActionMode.MOVE) {
+                            if (!deleteRecursivelyChecked(srcFile)) {
+                                throw IllegalStateException(
+                                    "Copied to ${destinationFile.name}, but could not remove source."
+                                )
+                            }
+                        }
                     }
-                } else {
-                    srcFile.copyRecursively(destinationFile, overwrite = true)
+
+                    val meta = TransferredItemMeta(
+                        sourcePath = srcFile.absolutePath,
+                        destinationPath = destinationFile.absolutePath,
+                        sizeBytes = if (destinationFile.isDirectory) itemBytes else destinationFile.length(),
+                        lastModified = destinationFile.lastModified(),
+                        isDirectory = destinationFile.isDirectory,
+                        childFileSnapshots = copiedSnapshots
+                    )
+                    meta to itemBytes
                 }
 
-                movedPairs.add(srcFile.absolutePath to destinationFile.absolutePath)
-                itemNames.add(srcFile.name)
-                totalBytes += itemSize
+                outcome.onSuccess { (meta, itemBytes) ->
+                    movedPairs.add(srcFile.absolutePath to destinationFile.absolutePath)
+                    transferredMetas.add(meta)
+                    itemNames.add(srcFile.name)
+                    totalBytes += itemBytes
+                    results.add(
+                        ItemTransferResult(
+                            sourcePath = srcFile.absolutePath,
+                            destinationPath = destinationFile.absolutePath,
+                            itemName = srcFile.name,
+                            status = ItemTransferStatus.DONE
+                        )
+                    )
+                }.onFailure { err ->
+                    results.add(
+                        ItemTransferResult(
+                            sourcePath = srcFile.absolutePath,
+                            destinationPath = null,
+                            itemName = srcFile.name,
+                            status = ItemTransferStatus.FAILED,
+                            reason = err.message ?: "Transfer failed"
+                        )
+                    )
+                }
             }
 
-            if (movedPairs.isEmpty()) {
-                throw IllegalStateException("No valid files were transferred.")
+            val record = if (movedPairs.isNotEmpty()) {
+                TransferRecord(
+                    id = UUID.randomUUID().toString(),
+                    actionMode = actionMode,
+                    itemNames = itemNames,
+                    sourceDir = primarySourceParent,
+                    targetDir = targetDir.name,
+                    movedPairs = movedPairs,
+                    totalBytes = totalBytes,
+                    canUndo = true,
+                    transferredItems = transferredMetas
+                )
+            } else {
+                null
             }
 
-            TransferRecord(
-                id = UUID.randomUUID().toString(),
-                actionMode = actionMode,
-                itemNames = itemNames,
-                sourceDir = primarySourceParent,
-                targetDir = targetDir.name,
-                movedPairs = movedPairs,
-                totalBytes = totalBytes,
-                canUndo = true
+            val summary = formatTransferSummary(actionMode, results)
+            if (record == null && results.isEmpty()) {
+                throw IllegalStateException("No items selected for transfer.")
+            }
+
+            TransferBatchResult(
+                record = record,
+                results = results,
+                summaryMessage = summary
             )
         }
+    }
+
+    private fun formatTransferSummary(
+        actionMode: DropActionMode,
+        results: List<ItemTransferResult>
+    ): String {
+        val verb = actionMode.verb.lowercase()
+        val done = results.count { it.status == ItemTransferStatus.DONE }
+        val skipped = results.filter { it.status == ItemTransferStatus.SKIPPED }
+        val failed = results.filter { it.status == ItemTransferStatus.FAILED }
+
+        val parts = mutableListOf<String>()
+        if (done > 0) parts.add("$done $verb")
+        if (skipped.isNotEmpty()) {
+            val reasons = skipped.mapNotNull { it.reason }.distinct()
+            val detail = if (reasons.size == 1) " (${reasons.first().lowercase()})" else ""
+            parts.add("${skipped.size} skipped$detail")
+        }
+        if (failed.isNotEmpty()) {
+            val reasons = failed.mapNotNull { it.reason }.distinct()
+            val detail = if (reasons.size == 1) " (${reasons.first()})" else ""
+            parts.add("${failed.size} failed$detail")
+        }
+        return if (parts.isEmpty()) "Nothing transferred" else parts.joinToString(", ")
     }
 
     suspend fun undoTransfer(record: TransferRecord): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
             when (record.actionMode) {
                 DropActionMode.MOVE -> {
+                    var restoredCount = 0
+                    var renamedCount = 0
+                    var missingCount = 0
+                    val failures = mutableListOf<String>()
+
                     for ((originalPath, currentPath) in record.movedPairs) {
                         val movedFile = File(currentPath)
                         val originalFile = File(originalPath)
-                        originalFile.parentFile?.mkdirs()
-                        if (movedFile.exists()) {
-                            val restored = movedFile.renameTo(originalFile)
-                            if (!restored) {
-                                movedFile.copyRecursively(originalFile, overwrite = true)
-                                movedFile.deleteRecursively()
-                            }
+                        if (!movedFile.exists()) {
+                            missingCount++
+                            continue
+                        }
+                        val parent = originalFile.parentFile
+                        if (parent == null || (!parent.exists() && !parent.mkdirs())) {
+                            failures.add(movedFile.name)
+                            continue
+                        }
+                        val restoreTarget = if (originalFile.exists()) {
+                            renamedCount++
+                            resolveRestoredFile(parent, originalFile.name, movedFile.isDirectory)
+                        } else {
+                            originalFile
+                        }
+                        val movedBack = runCatching {
+                            moveItemSafely(movedFile, restoreTarget)
+                        }
+                        if (movedBack.isSuccess) {
+                            restoredCount++
+                        } else {
+                            failures.add(movedFile.name)
                         }
                     }
-                    "Restored ${record.itemNames.size} item(s) to ${record.sourceDir}"
+
+                    val parts = mutableListOf<String>()
+                    if (restoredCount > 0) parts.add("Restored $restoredCount item(s) to ${record.sourceDir}")
+                    if (renamedCount > 0) parts.add("$renamedCount restored with '(restored)' because original name was taken")
+                    if (missingCount > 0) parts.add("$missingCount missing")
+                    if (failures.isNotEmpty()) parts.add("${failures.size} failed")
+                    if (parts.isEmpty()) "Nothing to undo" else parts.joinToString("; ")
                 }
+
                 DropActionMode.COPY -> {
-                    for ((_, copiedPath) in record.movedPairs) {
-                        val copiedFile = File(copiedPath)
-                        if (copiedFile.exists()) {
-                            copiedFile.deleteRecursively()
+                    var removedCount = 0
+                    var keptModifiedCount = 0
+                    var missingCount = 0
+                    val failures = mutableListOf<String>()
+
+                    val metas = if (record.transferredItems.isNotEmpty()) {
+                        record.transferredItems
+                    } else {
+                        record.movedPairs.map { (_, dst) ->
+                            val f = File(dst)
+                            TransferredItemMeta(
+                                sourcePath = "",
+                                destinationPath = dst,
+                                sizeBytes = if (f.exists() && f.isFile) f.length() else -1L,
+                                lastModified = if (f.exists()) f.lastModified() else -1L,
+                                isDirectory = f.isDirectory
+                            )
                         }
                     }
-                    "Removed ${record.itemNames.size} copied item(s) from ${record.targetDir}"
+
+                    for (meta in metas) {
+                        val copiedFile = File(meta.destinationPath)
+                        if (!copiedFile.exists()) {
+                            missingCount++
+                            continue
+                        }
+                        if (isCopiedItemUnchanged(copiedFile, meta)) {
+                            if (deleteRecursivelyChecked(copiedFile)) {
+                                removedCount++
+                            } else {
+                                failures.add(copiedFile.name)
+                            }
+                        } else {
+                            keptModifiedCount++
+                        }
+                    }
+
+                    val parts = mutableListOf<String>()
+                    if (removedCount > 0) parts.add("Removed $removedCount copied item(s)")
+                    if (keptModifiedCount > 0) parts.add("kept $keptModifiedCount modified item(s)")
+                    if (missingCount > 0) parts.add("$missingCount already gone")
+                    if (failures.isNotEmpty()) parts.add("${failures.size} failed to delete")
+                    if (parts.isEmpty()) "Nothing to undo" else parts.joinToString(", ")
                 }
             }
+        }
+    }
+
+    private fun isCopiedItemUnchanged(copiedFile: File, meta: TransferredItemMeta): Boolean {
+        if (!meta.isDirectory) {
+            return copiedFile.isFile &&
+                copiedFile.length() == meta.sizeBytes &&
+                copiedFile.lastModified() == meta.lastModified
+        }
+        if (!copiedFile.isDirectory) return false
+        val expectedMap = meta.childFileSnapshots.associateBy { it.relativePath }
+        val actualFiles = mutableListOf<Pair<String, File>>()
+        val rootPath = copiedFile.canonicalPath
+        val prefix = canonicalPrefix(rootPath)
+        copiedFile.walkTopDown().forEach { entry ->
+            if (entry.isFile) {
+                val rel = entry.canonicalPath.removePrefix(prefix).replace(File.separatorChar, '/')
+                actualFiles.add(rel to entry)
+            }
+        }
+        if (actualFiles.size != expectedMap.size) return false
+        return actualFiles.all { (rel, file) ->
+            val snap = expectedMap[rel] ?: return@all false
+            file.length() == snap.sizeBytes && file.lastModified() == snap.lastModified
         }
     }
 
     suspend fun createFolder(parentPath: String, folderName: String): Result<FileItem> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val sanitized = sanitizeFileName(folderName)
-                require(sanitized.isNotBlank()) { "Folder name cannot be empty." }
-                val target = resolveDestinationFile(File(parentPath), sanitized)
+                val validated = validateFileName(folderName.trim())
+                val target = resolveDestinationFile(File(parentPath), validated)
                 if (!target.mkdirs()) {
-                    throw IllegalStateException("Could not create folder '$sanitized'.")
+                    throw IllegalStateException("Could not create folder '$validated'.")
                 }
                 target.toFileItem()
             }
@@ -426,10 +717,16 @@ class FileRepository(private val context: Context) {
     suspend fun createFile(parentPath: String, fileName: String, content: String): Result<FileItem> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val sanitized = sanitizeFileName(fileName)
-                require(sanitized.isNotBlank()) { "File name cannot be empty." }
-                val target = resolveDestinationFile(File(parentPath), sanitized)
-                target.writeText(content)
+                val validated = validateFileName(fileName.trim())
+                val target = resolveDestinationFile(File(parentPath), validated)
+                val partFile = uniquePartFile(File(parentPath), target.name)
+                try {
+                    partFile.writeText(content)
+                    check(partFile.renameTo(target)) { "Could not finalize file '$validated'." }
+                } catch (t: Throwable) {
+                    partFile.delete()
+                    throw t
+                }
                 target.toFileItem()
             }
         }
@@ -439,51 +736,156 @@ class FileRepository(private val context: Context) {
             runCatching {
                 val src = File(path)
                 require(src.exists()) { "Item not found." }
-                val sanitized = sanitizeFileName(newName)
-                require(sanitized.isNotBlank()) { "New name cannot be empty." }
-                val target = File(src.parentFile, sanitized)
-                require(!target.exists()) { "An item named '$sanitized' already exists here." }
-                if (!src.renameTo(target)) {
-                    throw IllegalStateException("Failed to rename '${src.name}'.")
+                val parent = src.parentFile ?: error("Parent folder missing.")
+                val validated = validateFileName(newName)
+                if (src.name == validated) return@runCatching src.toFileItem()
+
+                val target = File(parent, validated)
+                val isCaseOnlyRename = src.name.equals(validated, ignoreCase = true)
+
+                if (isCaseOnlyRename) {
+                    // Check exact sibling names so another differently-cased file isn't clobbered.
+                    val exactCollision = parent.list()?.any { it == validated } == true
+                    require(!exactCollision) { "An item named '$validated' already exists here." }
+
+                    val tempFile = uniquePartFile(parent, ".rename_${UUID.randomUUID()}")
+                    if (!src.renameTo(tempFile)) {
+                        throw IllegalStateException("Failed to start rename for '${src.name}'.")
+                    }
+                    if (!tempFile.renameTo(target)) {
+                        tempFile.renameTo(src)
+                        throw IllegalStateException("Failed to rename '${src.name}' to '$validated'.")
+                    }
+                } else {
+                    require(!target.exists()) { "An item named '$validated' already exists here." }
+                    if (!src.renameTo(target)) {
+                        throw IllegalStateException("Failed to rename '${src.name}'.")
+                    }
                 }
                 target.toFileItem()
             }
         }
 
     // ------------------------------------------------------------------
-    // RECYCLE BIN (offline, lives in app-specific storage)
-    // Layout: .recycle_bin/<id>/<original name>  +  .recycle_bin/<id>/.meta
-    // .meta = line 1: original absolute path, line 2: deletion time (epoch ms)
+    // RECYCLE BIN (per-volume hidden .dualfiles_trash, UUID entries, atomic .meta before move)
+    // Layout: <volume>/.dualfiles_trash/<uuid>/<item>  +  <uuid>/.meta
+    // .meta: line 1 = original absolute path, line 2 = deletedAt epoch ms, line 3 = FILE | DIR
     // ------------------------------------------------------------------
-    private val trashRoot: File by lazy {
-        File(context.getExternalFilesDir(null) ?: context.filesDir, ".recycle_bin").apply { mkdirs() }
+    private fun defaultTrashRoot(): File =
+        File(context.getExternalFilesDir(null) ?: context.filesDir, TRASH_DIR_NAME).apply { mkdirs() }
+
+    private fun legacyTrashRoots(): List<File> {
+        val candidates = mutableListOf<File>()
+        context.getExternalFilesDir(null)?.let { candidates.add(File(it, ".recycle_bin")) }
+        candidates.add(File(context.filesDir, ".recycle_bin"))
+        return candidates.distinctBy { it.absolutePath }.filter { it.exists() && it.isDirectory }
     }
 
-    /** rename is instant on the same volume; otherwise copy + delete (e.g. SD card -> internal). */
-    private fun moveOrCopy(src: File, dst: File): Boolean {
-        if (src.renameTo(dst)) return true
-        return try {
-            src.copyRecursively(dst, overwrite = false) && src.deleteRecursively()
-        } catch (e: Exception) {
-            dst.deleteRecursively()
-            false
+    private fun knownVolumeRoots(): List<File> {
+        val roots = mutableListOf<File>()
+        extraVolumeRoots.forEach { if (it.exists()) roots.add(it) }
+        removableVolumes().forEach { (_, dir) -> roots.add(dir) }
+        Environment.getExternalStorageDirectory()?.let { if (it.exists()) roots.add(it) }
+        context.getExternalFilesDirs(null).filterNotNull().forEach { roots.add(it) }
+        roots.add(context.filesDir)
+        return roots.distinctBy { runCatching { it.canonicalPath }.getOrDefault(it.absolutePath) }
+    }
+
+    private fun trashRootForPath(file: File): File {
+        val fileCanonical = runCatching { file.canonicalPath }.getOrDefault(file.absolutePath)
+        val matchedRoot = knownVolumeRoots()
+            .mapNotNull { root ->
+                val rootCan = runCatching { root.canonicalPath }.getOrDefault(root.absolutePath)
+                val prefix = canonicalPrefix(rootCan)
+                if (fileCanonical == rootCan || fileCanonical.startsWith(prefix)) {
+                    root to rootCan.length
+                } else {
+                    null
+                }
+            }
+            .maxByOrNull { it.second }
+            ?.first
+
+        if (matchedRoot != null) {
+            return File(matchedRoot, TRASH_DIR_NAME).apply { mkdirs() }
+        }
+        return defaultTrashRoot()
+    }
+
+    private fun allTrashRoots(): List<File> {
+        val roots = mutableListOf<File>()
+        roots.add(defaultTrashRoot())
+        knownVolumeRoots().forEach { vol ->
+            val candidate = File(vol, TRASH_DIR_NAME)
+            if (candidate.exists() && candidate.isDirectory) roots.add(candidate)
+        }
+        return roots.distinctBy { runCatching { it.canonicalPath }.getOrDefault(it.absolutePath) }
+    }
+
+    private fun writeMetaAtomically(entryDir: File, originalPath: String, deletedAt: Long, isDirectory: Boolean) {
+        val typeLabel = if (isDirectory) "DIR" else "FILE"
+        val tmpMeta = File(entryDir, "$META_FILE_NAME.tmp")
+        val finalMeta = File(entryDir, META_FILE_NAME)
+        tmpMeta.writeText("$originalPath\n$deletedAt\n$typeLabel", StandardCharsets.UTF_8)
+        check(tmpMeta.renameTo(finalMeta)) { "Failed to commit trash metadata." }
+    }
+
+    private fun migrateLegacyTrashIfNeeded() {
+        for (legacyRoot in legacyTrashRoots()) {
+            val legacyEntries = legacyRoot.listFiles()?.filter { it.isDirectory }.orEmpty()
+            for (oldDir in legacyEntries) {
+                val item = oldDir.listFiles()?.firstOrNull { it.name != META_FILE_NAME && it.name != "$META_FILE_NAME.tmp" }
+                if (item == null) {
+                    oldDir.deleteRecursively()
+                    continue
+                }
+                val oldMeta = File(oldDir, META_FILE_NAME)
+                val lines = if (oldMeta.exists()) oldMeta.readLines(StandardCharsets.UTF_8) else emptyList()
+                val originalPath = lines.getOrNull(0) ?: item.absolutePath
+                val deletedAt = lines.getOrNull(1)?.toLongOrNull() ?: oldDir.lastModified()
+                val targetTrashRoot = trashRootForPath(File(originalPath))
+                val newId = UUID.randomUUID().toString()
+                val newDir = File(targetTrashRoot, newId).apply { mkdirs() }
+                val moved = runCatching {
+                    writeMetaAtomically(newDir, originalPath, deletedAt, item.isDirectory)
+                    moveItemSafely(item, File(newDir, item.name))
+                }.isSuccess
+                if (moved) {
+                    oldDir.deleteRecursively()
+                } else {
+                    newDir.deleteRecursively()
+                }
+            }
+            if (legacyRoot.listFiles().isNullOrEmpty()) {
+                legacyRoot.delete()
+            }
         }
     }
 
     suspend fun moveToTrash(paths: Collection<String>): Result<Int> =
         withContext(Dispatchers.IO) {
             runCatching {
+                migrateLegacyTrashIfNeeded()
                 var moved = 0
-                for ((index, path) in paths.withIndex()) {
+                for (path in paths) {
                     val src = File(path)
                     if (!src.exists()) continue
+                    val targetTrashRoot = trashRootForPath(src)
+                    val id = UUID.randomUUID().toString()
+                    val entryDir = File(targetTrashRoot, id).apply { mkdirs() }
                     val now = System.currentTimeMillis()
-                    val dir = File(trashRoot, "${now}_$index").apply { mkdirs() }
-                    if (moveOrCopy(src, File(dir, src.name))) {
-                        File(dir, ".meta").writeText("${src.absolutePath}\n$now")
+                    val isDir = src.isDirectory
+
+                    val succeeded = runCatching {
+                        // Write metadata atomically BEFORE moving the item so a crash never strands it.
+                        writeMetaAtomically(entryDir, src.absolutePath, now, isDir)
+                        moveItemSafely(src, File(entryDir, src.name))
+                    }.isSuccess
+
+                    if (succeeded) {
                         moved++
                     } else {
-                        dir.deleteRecursively()
+                        entryDir.deleteRecursively()
                     }
                 }
                 moved
@@ -491,80 +893,117 @@ class FileRepository(private val context: Context) {
         }
 
     suspend fun listTrash(): List<TrashEntry> = withContext(Dispatchers.IO) {
-        (trashRoot.listFiles() ?: emptyArray())
-            .filter { it.isDirectory }
-            .mapNotNull { dir ->
-                val item = dir.listFiles()?.firstOrNull { it.name != ".meta" } ?: return@mapNotNull null
-                val meta = File(dir, ".meta")
-                val lines = if (meta.exists()) meta.readLines() else emptyList()
-                TrashEntry(
-                    id = dir.name,
-                    name = item.name,
-                    originalPath = lines.getOrNull(0) ?: item.absolutePath,
-                    deletedAt = lines.getOrNull(1)?.toLongOrNull() ?: dir.lastModified(),
-                    sizeBytes = if (item.isDirectory) {
-                        item.walkTopDown().filter { it.isFile }.sumOf { it.length() }
-                    } else item.length(),
-                    isDirectory = item.isDirectory
-                )
-            }
-            .sortedByDescending { it.deletedAt }
+        migrateLegacyTrashIfNeeded()
+        val entries = mutableListOf<TrashEntry>()
+        for (root in allTrashRoots()) {
+            (root.listFiles() ?: emptyArray())
+                .filter { it.isDirectory }
+                .forEach { dir ->
+                    val item = dir.listFiles()?.firstOrNull {
+                        it.name != META_FILE_NAME && it.name != "$META_FILE_NAME.tmp"
+                    } ?: return@forEach
+                    val meta = File(dir, META_FILE_NAME)
+                    val lines = if (meta.exists()) meta.readLines(StandardCharsets.UTF_8) else emptyList()
+                    val isDir = when (lines.getOrNull(2)) {
+                        "DIR" -> true
+                        "FILE" -> false
+                        else -> item.isDirectory
+                    }
+                    entries.add(
+                        TrashEntry(
+                            id = dir.name,
+                            name = item.name,
+                            originalPath = lines.getOrNull(0) ?: item.absolutePath,
+                            deletedAt = lines.getOrNull(1)?.toLongOrNull() ?: dir.lastModified(),
+                            sizeBytes = computeSizeRecursively(item),
+                            isDirectory = isDir,
+                            trashDirPath = dir.absolutePath
+                        )
+                    )
+                }
+        }
+        entries.sortedByDescending { it.deletedAt }
     }
 
-    /** Puts the item back where it came from (adds "(restored)" if that name is taken now). */
+    private fun findTrashEntryDir(id: String): File? {
+        for (root in allTrashRoots()) {
+            val candidate = File(root, id)
+            if (candidate.exists() && candidate.isDirectory) return candidate
+        }
+        return null
+    }
+
+    /** Puts the item back where it came from (uses proper file/folder restore naming if occupied). */
     suspend fun restoreFromTrash(id: String): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
-            val dir = File(trashRoot, id)
-            val item = dir.listFiles()?.firstOrNull { it.name != ".meta" }
-                ?: error("Item not found in Recycle Bin")
-            val originalPath = File(dir, ".meta").takeIf { it.exists() }?.readLines()?.firstOrNull()
-                ?: error("Original location unknown")
+            migrateLegacyTrashIfNeeded()
+            val dir = findTrashEntryDir(id) ?: error("Item not found in Recycle Bin")
+            val item = dir.listFiles()?.firstOrNull {
+                it.name != META_FILE_NAME && it.name != "$META_FILE_NAME.tmp"
+            } ?: error("Item not found in Recycle Bin")
+            val metaFile = File(dir, META_FILE_NAME)
+            val lines = metaFile.takeIf { it.exists() }?.readLines(StandardCharsets.UTF_8).orEmpty()
+            val originalPath = lines.getOrNull(0) ?: error("Original location unknown")
+            val isDir = when (lines.getOrNull(2)) {
+                "DIR" -> true
+                "FILE" -> false
+                else -> item.isDirectory
+            }
             val original = File(originalPath)
             val parent = original.parentFile ?: error("Original folder missing")
-            parent.mkdirs()
-
-            var dest = original
-            var n = 1
-            while (dest.exists()) {
-                val suffix = if (n == 1) " (restored)" else " (restored $n)"
-                val ext = if (original.extension.isNotEmpty() && original.isFile.not() && item.isFile) ".${original.extension}"
-                else if (item.isFile && original.extension.isNotEmpty()) ".${original.extension}" else ""
-                dest = File(parent, original.nameWithoutExtension + suffix + ext)
-                n++
+            if (!parent.exists() && !parent.mkdirs()) {
+                error("Could not recreate original folder")
             }
-            if (!moveOrCopy(item, dest)) error("Could not restore item")
+
+            val dest = resolveRestoredFile(parent, original.name, isDir)
+            moveItemSafely(item, dest)
             dir.deleteRecursively()
             dest.absolutePath
         }
     }
 
     suspend fun purgeFromTrash(id: String): Boolean = withContext(Dispatchers.IO) {
-        File(trashRoot, id).deleteRecursively()
+        val dir = findTrashEntryDir(id) ?: return@withContext false
+        deleteRecursivelyChecked(dir)
     }
 
     suspend fun emptyTrash(): Int = withContext(Dispatchers.IO) {
         var n = 0
-        trashRoot.listFiles()?.forEach { if (it.deleteRecursively()) n++ }
+        for (root in allTrashRoots()) {
+            root.listFiles()?.forEach { entryDir ->
+                if (deleteRecursivelyChecked(entryDir)) n++
+            }
+        }
         n
     }
 
     /** Auto-clean: permanently remove items that sat in the bin longer than [days]. */
     suspend fun purgeOldTrash(days: Int = 30) = withContext(Dispatchers.IO) {
         val cutoff = System.currentTimeMillis() - days * 24L * 60 * 60 * 1000
-        listTrash().filter { it.deletedAt < cutoff }.forEach { File(trashRoot, it.id).deleteRecursively() }
+        listTrash().filter { it.deletedAt < cutoff }.forEach { entry ->
+            val dir = entry.trashDirPath.takeIf { it.isNotBlank() }?.let(::File) ?: findTrashEntryDir(entry.id)
+            dir?.let { deleteRecursivelyChecked(it) }
+        }
     }
 
-    suspend fun deleteItems(paths: Collection<String>): Result<Int> =
+    suspend fun deleteItems(paths: Collection<String>): Result<DeleteResult> =
         withContext(Dispatchers.IO) {
             runCatching {
                 var deletedCount = 0
+                val failedItems = mutableListOf<String>()
                 for (path in paths) {
                     val file = File(path)
-                    if (file.exists() && file.deleteRecursively()) {
+                    if (!file.exists()) {
+                        failedItems.add("${file.name} (not found)")
+                        continue
+                    }
+                    if (deleteRecursivelyChecked(file)) {
                         deletedCount++
+                    } else {
+                        failedItems.add(file.name)
                     }
                 }
-                deletedCount
+                DeleteResult(deletedCount = deletedCount, failedItems = failedItems)
             }
         }
 
@@ -572,45 +1011,107 @@ class FileRepository(private val context: Context) {
         sourcePaths: List<String>,
         destinationDirPath: String,
         archiveName: String
-    ): Result<FileItem> = withContext(Dispatchers.IO) {
+    ): Result<CompressResult> = withContext(Dispatchers.IO) {
         runCatching {
-            val cleanName = sanitizeFileName(archiveName).let {
-                if (it.endsWith(".zip", ignoreCase = true)) it else "$it.zip"
-            }
-            val zipFile = resolveDestinationFile(File(destinationDirPath), cleanName)
+            val destDir = File(destinationDirPath)
+            require(destDir.exists() && destDir.isDirectory) { "Destination folder does not exist." }
+            val trimmed = archiveName.trim()
+            val stem = if (trimmed.endsWith(".zip", ignoreCase = true)) trimmed.dropLast(4) else trimmed
+            validateFileName(stem)
+            val cleanName = "$stem.zip"
+            validateFileName(cleanName)
 
-            ZipOutputStream(BufferedOutputStream(FileOutputStream(zipFile))).use { zos ->
-                for (path in sourcePaths) {
-                    val srcFile = File(path)
-                    if (srcFile.exists()) {
-                        addFileToZip(zos, srcFile, srcFile.name)
+            val zipFile = resolveDestinationFile(destDir, cleanName)
+            val partZip = uniquePartFile(destDir, zipFile.name)
+            val partCanonical = partZip.canonicalPath
+            val finalCanonical = zipFile.canonicalPath
+            val skippedItems = mutableListOf<String>()
+
+            try {
+                ZipOutputStream(BufferedOutputStream(FileOutputStream(partZip)), StandardCharsets.UTF_8).use { zos ->
+                    for (path in sourcePaths) {
+                        val srcFile = File(path)
+                        if (!srcFile.exists()) {
+                            skippedItems.add("${srcFile.name} (missing)")
+                            continue
+                        }
+                        addFileToZip(
+                            zos = zos,
+                            file = srcFile,
+                            entryPath = srcFile.name,
+                            excludedCanonicals = setOf(partCanonical, finalCanonical),
+                            skippedItems = skippedItems
+                        )
                     }
                 }
+                check(!zipFile.exists()) { "Destination archive already exists." }
+                check(partZip.renameTo(zipFile)) { "Failed to finalize archive '${zipFile.name}'." }
+            } catch (t: Throwable) {
+                partZip.delete()
+                throw t
             }
-            zipFile.toFileItem()
+            CompressResult(archive = zipFile.toFileItem(), skippedItems = skippedItems)
         }
     }
 
-    private fun addFileToZip(zos: ZipOutputStream, file: File, entryPath: String) {
+    private fun addFileToZip(
+        zos: ZipOutputStream,
+        file: File,
+        entryPath: String,
+        excludedCanonicals: Set<String>,
+        skippedItems: MutableList<String>
+    ) {
+        val canonical = runCatching { file.canonicalPath }.getOrNull()
+        if (canonical != null && canonical in excludedCanonicals) {
+            return
+        }
+        if (isSymlink(file)) {
+            skippedItems.add("$entryPath (symlink skipped)")
+            return
+        }
+        if (!file.canRead()) {
+            skippedItems.add("$entryPath (unreadable)")
+            return
+        }
+
         if (file.isDirectory) {
             val children = file.listFiles()
-            if (children.isNullOrEmpty()) {
-                zos.putNextEntry(ZipEntry("$entryPath/"))
+            if (children == null) {
+                skippedItems.add("$entryPath (unreadable folder)")
+                return
+            }
+            if (children.isEmpty()) {
+                val entry = ZipEntry("$entryPath/").apply { time = file.lastModified() }
+                zos.putNextEntry(entry)
                 zos.closeEntry()
             } else {
                 children.forEach { child ->
-                    addFileToZip(zos, child, "$entryPath/${child.name}")
+                    addFileToZip(
+                        zos = zos,
+                        file = child,
+                        entryPath = "$entryPath/${child.name}",
+                        excludedCanonicals = excludedCanonicals,
+                        skippedItems = skippedItems
+                    )
                 }
             }
         } else {
-            FileInputStream(file).use { fis ->
-                BufferedInputStream(fis).use { origin ->
-                    val entry = ZipEntry(entryPath)
-                    entry.time = file.lastModified()
-                    zos.putNextEntry(entry)
-                    origin.copyTo(zos, bufferSize = 8192)
-                    zos.closeEntry()
+            try {
+                FileInputStream(file).use { fis ->
+                    BufferedInputStream(fis).use { origin ->
+                        val entry = ZipEntry(entryPath).apply { time = file.lastModified() }
+                        zos.putNextEntry(entry)
+                        val buffer = ByteArray(IO_BUFFER_BYTES)
+                        var read = origin.read(buffer)
+                        while (read > 0) {
+                            zos.write(buffer, 0, read)
+                            read = origin.read(buffer)
+                        }
+                        zos.closeEntry()
+                    }
                 }
+            } catch (_: Exception) {
+                skippedItems.add("$entryPath (read error)")
             }
         }
     }
@@ -619,60 +1120,203 @@ class FileRepository(private val context: Context) {
         withContext(Dispatchers.IO) {
             runCatching {
                 val zipFile = File(zipPath)
+                val targetDir = File(targetDirPath)
                 require(zipFile.exists() && zipFile.extension.equals("zip", ignoreCase = true)) {
                     "Selected file is not a valid ZIP archive."
                 }
-                val baseFolderName = zipFile.nameWithoutExtension.ifBlank { "Extracted_Archive" }
-                val extractRoot = resolveDestinationFile(File(targetDirPath), baseFolderName)
-                extractRoot.mkdirs()
-
-                val rootCanonical = extractRoot.canonicalPath
-                ZipInputStream(BufferedInputStream(FileInputStream(zipFile))).use { zis ->
-                    var entry: ZipEntry? = zis.nextEntry
-                    while (entry != null) {
-                        val outFile = File(extractRoot, entry.name)
-                        if (!outFile.canonicalPath.startsWith(rootCanonical)) {
-                            throw SecurityException("Blocked unsafe ZIP entry path: ${entry.name}")
-                        }
-                        if (entry.isDirectory) {
-                            outFile.mkdirs()
-                        } else {
-                            outFile.parentFile?.mkdirs()
-                            FileOutputStream(outFile).use { fos ->
-                                zis.copyTo(fos, bufferSize = 8192)
-                            }
-                        }
-                        zis.closeEntry()
-                        entry = zis.nextEntry
-                    }
+                require(targetDir.exists() && targetDir.isDirectory) {
+                    "Target folder does not exist."
                 }
+
+                val baseFolderName = runCatching {
+                    validateFileName(zipFile.nameWithoutExtension.trim())
+                }.getOrDefault("Extracted_Archive")
+                val extractRoot = resolveDestinationFile(targetDir, baseFolderName)
+                val tempRoot = uniquePartFile(targetDir, "${extractRoot.name}.extract")
+                if (!tempRoot.mkdirs()) {
+                    throw IllegalStateException("Could not create temporary extraction folder.")
+                }
+
+                val tempRootCanonical = tempRoot.canonicalPath
+                val tempRootPrefix = canonicalPrefix(tempRootCanonical)
+                val availableSpace = getStorageSpace(targetDir.absolutePath).first
+
+                var entryCount = 0
+                var totalUncompressed = 0L
+
+                try {
+                    ZipInputStream(
+                        BufferedInputStream(FileInputStream(zipFile)),
+                        StandardCharsets.UTF_8
+                    ).use { zis ->
+                        var entry: ZipEntry? = zis.nextEntry
+                        val buffer = ByteArray(IO_BUFFER_BYTES)
+
+                        while (entry != null) {
+                            entryCount++
+                            if (entryCount > MAX_ZIP_ENTRIES) {
+                                throw SecurityException("ZIP archive exceeds maximum entry limit ($MAX_ZIP_ENTRIES).")
+                            }
+
+                            val rawName = entry.name
+                            if (rawName.startsWith("/") ||
+                                rawName.startsWith("\\") ||
+                                Regex("^[A-Za-z]:").containsMatchIn(rawName)
+                            ) {
+                                throw SecurityException("Blocked absolute ZIP entry path: $rawName")
+                            }
+
+                            val rawSegments = rawName.split('/', '\\')
+                            if (rawSegments.any { it == ".." }) {
+                                throw SecurityException("Blocked traversal ZIP entry path: $rawName")
+                            }
+
+                            val cleanSegments = rawSegments.filterIndexed { idx, seg ->
+                                !(idx == rawSegments.lastIndex && seg.isEmpty())
+                            }
+                            if (cleanSegments.isEmpty() && !entry.isDirectory) {
+                                throw SecurityException("Blocked empty ZIP entry path: $rawName")
+                            }
+                            for (seg in cleanSegments) {
+                                validateFileName(seg)
+                            }
+
+                            val declaredSize = entry.size
+                            if (declaredSize > 0) {
+                                val projected = totalUncompressed + declaredSize
+                                if (projected > MAX_ZIP_UNCOMPRESSED_BYTES) {
+                                    throw SecurityException("ZIP archive exceeds maximum uncompressed size.")
+                                }
+                                if (availableSpace > 0L &&
+                                    projected + ZIP_FREE_SPACE_MARGIN_BYTES > availableSpace
+                                ) {
+                                    throw IllegalStateException("Not enough free space to extract archive.")
+                                }
+                            }
+
+                            val outFile = cleanSegments.fold(tempRoot) { acc, seg -> File(acc, seg) }
+                            val outCanonical = outFile.canonicalPath
+                            if (outCanonical != tempRootCanonical && !outCanonical.startsWith(tempRootPrefix)) {
+                                throw SecurityException("Blocked unsafe ZIP entry path: $rawName")
+                            }
+
+                            if (entry.isDirectory) {
+                                outFile.mkdirs()
+                                if (entry.time > 0) outFile.setLastModified(entry.time)
+                            } else {
+                                outFile.parentFile?.mkdirs()
+                                FileOutputStream(outFile).use { fos ->
+                                    var read = zis.read(buffer)
+                                    while (read > 0) {
+                                        totalUncompressed += read
+                                        if (totalUncompressed > MAX_ZIP_UNCOMPRESSED_BYTES) {
+                                            throw SecurityException("ZIP archive exceeds maximum uncompressed size.")
+                                        }
+                                        if (availableSpace > 0L &&
+                                            totalUncompressed + ZIP_FREE_SPACE_MARGIN_BYTES > availableSpace
+                                        ) {
+                                            throw IllegalStateException("Not enough free space to extract archive.")
+                                        }
+                                        fos.write(buffer, 0, read)
+                                        read = zis.read(buffer)
+                                    }
+                                }
+                                if (entry.time > 0) outFile.setLastModified(entry.time)
+                            }
+
+                            zis.closeEntry()
+                            entry = zis.nextEntry
+                        }
+                    }
+
+                    check(!extractRoot.exists()) { "Destination folder already exists." }
+                    check(tempRoot.renameTo(extractRoot)) { "Failed to finalize extracted folder." }
+                } catch (t: Throwable) {
+                    tempRoot.deleteRecursively()
+                    throw t
+                }
+
                 extractRoot.toFileItem()
             }
         }
 
-    suspend fun importExternalUris(uris: List<Uri>, targetDirPath: String): Result<Int> =
+    suspend fun importExternalUris(uris: List<Uri>, targetDirPath: String): Result<ImportResult> =
         withContext(Dispatchers.IO) {
             runCatching {
                 val targetDir = File(targetDirPath)
+                require(targetDir.exists() && targetDir.isDirectory) { "Target folder does not exist." }
                 var importedCount = 0
+                val failedItems = mutableListOf<String>()
                 val resolver = context.contentResolver
 
                 for (uri in uris) {
                     val mimeType = resolver.getType(uri)
                     val fallbackExt = MimeTypeMap.getSingleton().getExtensionFromMimeType(mimeType) ?: "dat"
-                    val displayName = queryDisplayName(uri)
-                        ?: "Media_${System.currentTimeMillis()}.$fallbackExt"
-                    val destFile = resolveDestinationFile(targetDir, sanitizeFileName(displayName))
-                    resolver.openInputStream(uri)?.use { input ->
-                        FileOutputStream(destFile).use { output ->
-                            input.copyTo(output)
+                    val rawName = queryDisplayName(uri) ?: "Media_${System.currentTimeMillis()}.$fallbackExt"
+                    val safeName = sanitizeExternalDisplayName(rawName, fallbackExt)
+                    val destFile = resolveDestinationFile(targetDir, safeName)
+                    val partFile = uniquePartFile(targetDir, destFile.name)
+
+                    val singleOutcome = runCatching {
+                        val stream = resolver.openInputStream(uri)
+                            ?: throw IllegalStateException("Unable to open stream")
+                        stream.use { input ->
+                            FileOutputStream(partFile).use { output ->
+                                val buffer = ByteArray(IO_BUFFER_BYTES)
+                                var read = input.read(buffer)
+                                while (read > 0) {
+                                    output.write(buffer, 0, read)
+                                    read = input.read(buffer)
+                                }
+                            }
                         }
+                        check(!destFile.exists()) { "Destination already exists." }
+                        check(partFile.renameTo(destFile)) { "Could not finalize imported file." }
+                    }
+                    singleOutcome.onSuccess {
                         importedCount++
+                    }.onFailure { err ->
+                        partFile.delete()
+                        failedItems.add("$safeName (${err.message ?: "import error"})")
                     }
                 }
-                importedCount
+                ImportResult(importedCount = importedCount, failedItems = failedItems)
             }
         }
+
+    private fun sanitizeExternalDisplayName(raw: String, fallbackExt: String): String {
+        val cleaned = raw
+            .replace('\u0000', '_')
+            .replace(Regex("[\\\\/:*?\"<>|]"), "_")
+            .trim()
+            .trimEnd('.', ' ')
+        val candidate = if (cleaned.isBlank() || cleaned == "." || cleaned == "..") {
+            "Imported_${System.currentTimeMillis()}.$fallbackExt"
+        } else {
+            cleaned
+        }
+        val truncated = truncateUtf8FileName(candidate, MAX_FILE_NAME_UTF8_BYTES)
+        return validateFileName(truncated)
+    }
+
+    private fun truncateUtf8FileName(name: String, maxBytes: Int): String {
+        if (name.toByteArray(StandardCharsets.UTF_8).size <= maxBytes) return name
+        val dotIdx = name.lastIndexOf('.')
+        val ext = if (dotIdx > 0) name.substring(dotIdx) else ""
+        val extBytes = ext.toByteArray(StandardCharsets.UTF_8).size
+        val stemBudget = (maxBytes - extBytes).coerceAtLeast(1)
+        val stem = if (dotIdx > 0) name.substring(0, dotIdx) else name
+        val sb = StringBuilder()
+        var used = 0
+        for (ch in stem) {
+            val chBytes = ch.toString().toByteArray(StandardCharsets.UTF_8).size
+            if (used + chBytes > stemBudget) break
+            sb.append(ch)
+            used += chBytes
+        }
+        val result = (sb.toString().trimEnd('.', ' ').ifEmpty { "file" }) + ext
+        return result
+    }
 
     private fun queryDisplayName(uri: Uri): String? {
         return runCatching {
@@ -685,9 +1329,6 @@ class FileRepository(private val context: Context) {
         }.getOrNull()
     }
 
-    /**
-     * Launches the phone's native Gallery or Video Player app via FileProvider Intent.ACTION_VIEW.
-     */
     fun openInExternalSystemViewer(path: String): Result<Unit> {
         return runCatching {
             val file = File(path)
@@ -720,7 +1361,7 @@ class FileRepository(private val context: Context) {
                     return@runCatching FileDetailsInfo(
                         item = item.copy(sizeBytes = totalSize),
                         md5Checksum = "Directory (${item.childCount} direct items)",
-                        sha256Checksum = "Total recursive size: ${com.zaswix.dualfiles.model.formatBytes(totalSize)}",
+                        sha256Checksum = "Total recursive size: ${formatBytes(totalSize)}",
                         mimeType = "inode/directory",
                         readableTextContent = null,
                         isEditableText = false
@@ -745,7 +1386,7 @@ class FileRepository(private val context: Context) {
                         ZipFile(file).use { zip ->
                             zip.entries().asSequence().take(40).map { entry ->
                                 if (entry.isDirectory) "📁 ${entry.name}"
-                                else "📄 ${entry.name} (${com.zaswix.dualfiles.model.formatBytes(entry.size.coerceAtLeast(0L))})"
+                                else "📄 ${entry.name} (${formatBytes(entry.size.coerceAtLeast(0L))})"
                             }.toList()
                         }
                     }.getOrDefault(emptyList())
@@ -899,16 +1540,161 @@ class FileRepository(private val context: Context) {
         return candidate
     }
 
+    private fun uniquePartFile(parentDir: File, baseName: String): File {
+        val direct = File(parentDir, "$baseName.part")
+        if (!direct.exists()) return direct
+        return File(parentDir, "$baseName.${UUID.randomUUID().toString().take(8)}.part")
+    }
+
+    private fun canonicalPrefix(canonicalPath: String): String =
+        if (canonicalPath.endsWith(File.separator)) canonicalPath else canonicalPath + File.separator
+
+    private fun isSymlink(file: File): Boolean {
+        return runCatching { Files.isSymbolicLink(file.toPath()) }.getOrDefault(false)
+    }
+
+    private fun isSameVolume(a: File, b: File): Boolean {
+        val devA = runCatching { Os.stat(a.absolutePath).st_dev }.getOrNull()
+        val devB = runCatching { Os.stat(b.absolutePath).st_dev }.getOrNull()
+        if (devA != null && devB != null) return devA == devB
+        return runCatching {
+            Files.getFileStore(a.toPath()) == Files.getFileStore(b.toPath())
+        }.getOrDefault(false)
+    }
+
+    private fun moveItemSafely(src: File, dst: File) {
+        check(!dst.exists()) { "Destination '${dst.name}' already exists." }
+        val dstParent = dst.parentFile ?: error("Destination parent missing.")
+        if (isSameVolume(src, dstParent) && src.renameTo(dst)) {
+            return
+        }
+        copySafelyViaPart(src, dst, mutableListOf())
+        if (!deleteRecursivelyChecked(src)) {
+            throw IllegalStateException("Copied '${src.name}' to destination, but could not remove source.")
+        }
+    }
+
+    private fun copySafelyViaPart(
+        src: File,
+        finalDest: File,
+        snapshots: MutableList<CopiedFileSnapshot>
+    ) {
+        val parentDir = finalDest.parentFile ?: error("Destination parent missing.")
+        val partTarget = uniquePartFile(parentDir, finalDest.name)
+        try {
+            if (src.isDirectory) {
+                copyDirectoryToStaging(src, partTarget, "", snapshots)
+                partTarget.setLastModified(src.lastModified())
+            } else {
+                copySingleFileWithVerify(src, partTarget)
+            }
+            check(!finalDest.exists()) { "Destination '${finalDest.name}' already exists." }
+            check(partTarget.renameTo(finalDest)) { "Failed to finalize '${finalDest.name}'." }
+        } catch (t: Throwable) {
+            partTarget.deleteRecursively()
+            throw t
+        }
+    }
+
+    private fun copyDirectoryToStaging(
+        srcDir: File,
+        dstDir: File,
+        relativePrefix: String,
+        snapshots: MutableList<CopiedFileSnapshot>
+    ) {
+        if (isSymlink(srcDir)) return
+        if (!dstDir.exists() && !dstDir.mkdirs()) {
+            throw IllegalStateException("Could not create folder '${dstDir.name}'.")
+        }
+        val children = srcDir.listFiles()
+            ?: throw IllegalStateException("Cannot read folder '${srcDir.name}'.")
+        for (child in children) {
+            if (isSymlink(child)) continue
+            val childRel = if (relativePrefix.isEmpty()) child.name else "$relativePrefix/${child.name}"
+            val childDst = File(dstDir, child.name)
+            if (child.isDirectory) {
+                copyDirectoryToStaging(child, childDst, childRel, snapshots)
+                childDst.setLastModified(child.lastModified())
+            } else {
+                copySingleFileWithVerify(child, childDst)
+                snapshots.add(
+                    CopiedFileSnapshot(
+                        relativePath = childRel,
+                        sizeBytes = childDst.length(),
+                        lastModified = childDst.lastModified()
+                    )
+                )
+            }
+        }
+    }
+
+    private fun copySingleFileWithVerify(srcFile: File, dstFile: File) {
+        val expectedLength = srcFile.length()
+        val digestSrc = if (expectedLength <= CHECKSUM_VERIFY_MAX_BYTES) {
+            MessageDigest.getInstance("SHA-256")
+        } else null
+
+        FileInputStream(srcFile).use { fis ->
+            FileOutputStream(dstFile).use { fos ->
+                val buffer = ByteArray(IO_BUFFER_BYTES)
+                var read = fis.read(buffer)
+                while (read > 0) {
+                    digestSrc?.update(buffer, 0, read)
+                    fos.write(buffer, 0, read)
+                    read = fis.read(buffer)
+                }
+                fos.fd.sync()
+            }
+        }
+
+        if (dstFile.length() != expectedLength) {
+            throw IllegalStateException(
+                "Size mismatch copying '${srcFile.name}' (expected $expectedLength, got ${dstFile.length()})."
+            )
+        }
+        if (digestSrc != null) {
+            val expectedHash = digestSrc.digest().joinToString("") { "%02x".format(it) }
+            val actualHash = computeHash(dstFile, "SHA-256")
+            if (expectedHash != actualHash) {
+                throw IllegalStateException("Checksum mismatch copying '${srcFile.name}'.")
+            }
+        }
+        dstFile.setLastModified(srcFile.lastModified())
+    }
+
+    private fun deleteRecursivelyChecked(file: File): Boolean {
+        if (!file.exists()) return true
+        if (file.isDirectory && !isSymlink(file)) {
+            val children = file.listFiles() ?: return false
+            for (child in children) {
+                if (!deleteRecursivelyChecked(child)) return false
+            }
+        }
+        return file.delete()
+    }
+
     private fun computeSizeRecursively(file: File): Long {
+        if (isSymlink(file)) return 0L
         if (file.isFile) return file.length()
-        return file.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+        var total = 0L
+        val stack = ArrayDeque<File>()
+        stack.addLast(file)
+        while (stack.isNotEmpty()) {
+            val dir = stack.removeLast()
+            val children = dir.listFiles() ?: continue
+            for (child in children) {
+                if (isSymlink(child)) continue
+                if (child.isDirectory) stack.addLast(child) else total += child.length()
+            }
+        }
+        return total
     }
 
     private fun computeHash(file: File, algorithm: String): String {
         return runCatching {
             val digest = MessageDigest.getInstance(algorithm)
             FileInputStream(file).use { fis ->
-                val buffer = ByteArray(8192)
+                val buffer = ByteArray(IO_BUFFER_BYTES)
                 var read = fis.read(buffer)
                 while (read > 0) {
                     digest.update(buffer, 0, read)
@@ -917,9 +1703,5 @@ class FileRepository(private val context: Context) {
             }
             digest.digest().joinToString("") { "%02x".format(it) }
         }.getOrDefault("Unavailable")
-    }
-
-    private fun sanitizeFileName(raw: String): String {
-        return raw.trim().replace(Regex("[\\\\/:*?\"<>|]"), "_")
     }
 }

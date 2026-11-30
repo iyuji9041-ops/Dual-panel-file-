@@ -440,18 +440,16 @@ class DualFileViewModel(application: Application) : AndroidViewModel(application
                 targetDirPath = targetDirPath,
                 actionMode = actionMode
             )
-            result.onSuccess { record ->
-                clearSelection(sourcePaneToClear)
+            result.onSuccess { batch ->
+                val record = batch.record
+                if (record != null) {
+                    clearSelection(sourcePaneToClear)
+                }
                 _uiState.update { state ->
-                    val label = if (record.itemNames.size == 1) {
-                        "'${record.itemNames.first()}'"
-                    } else {
-                        "${record.itemNames.size} items"
-                    }
                     state.copy(
-                        transferHistory = listOf(record) + state.transferHistory,
-                        latestUndoRecord = record,
-                        statusMessage = "${actionMode.verb} $label to ${record.targetDir}"
+                        transferHistory = if (record != null) listOf(record) + state.transferHistory else state.transferHistory,
+                        latestUndoRecord = record ?: state.latestUndoRecord,
+                        statusMessage = batch.summaryMessage
                     )
                 }
                 refreshBothPanes()
@@ -573,10 +571,14 @@ class DualFileViewModel(application: Application) : AndroidViewModel(application
             _uiState.value.pane(paneId).currentPath
         }
         viewModelScope.launch {
-            repository.compressToZip(paths, destDir, archiveName).onSuccess { zipItem ->
+            repository.compressToZip(paths, destDir, archiveName).onSuccess { compressResult ->
+                val zipItem = compressResult.archive
                 clearSelection(paneId)
                 refreshBothPanes()
-                postMessage("Created archive '${zipItem.name}' (${zipItem.formattedSize()})")
+                val skippedSuffix = if (compressResult.skippedItems.isNotEmpty()) {
+                    " (${compressResult.skippedItems.size} skipped)"
+                } else ""
+                postMessage("Created archive '${zipItem.name}' (${zipItem.formattedSize()})$skippedSuffix")
             }.onFailure { err ->
                 postMessage(err.message ?: "ZIP compression failed.")
             }
@@ -600,9 +602,14 @@ class DualFileViewModel(application: Application) : AndroidViewModel(application
         if (uris.isEmpty()) return
         val destDir = _uiState.value.pane(paneId).currentPath
         viewModelScope.launch {
-            repository.importExternalUris(uris, destDir).onSuccess { count ->
+            repository.importExternalUris(uris, destDir).onSuccess { importResult ->
                 refreshBothPanes()
-                postMessage("Added $count file(s) into ${paneId.title}")
+                val msg = if (importResult.failedItems.isEmpty()) {
+                    "Added ${importResult.importedCount} file(s) into ${paneId.title}"
+                } else {
+                    "Added ${importResult.importedCount} file(s), ${importResult.failedItems.size} failed"
+                }
+                postMessage(msg)
             }.onFailure { err ->
                 postMessage(err.message ?: "Failed to add files.")
             }

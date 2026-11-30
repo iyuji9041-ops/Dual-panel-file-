@@ -42,11 +42,12 @@ class ExampleRobolectricTest {
         ).getOrThrow()
         assertTrue(File(created.path).exists())
 
-        val moveRecord = repo.transferItems(
+        val batchResult = repo.transferItems(
             sourcePaths = listOf(created.path),
             targetDirPath = repo.driveBDir.absolutePath,
             actionMode = DropActionMode.MOVE
         ).getOrThrow()
+        val moveRecord = requireNotNull(batchResult.record)
 
         assertFalse(File(created.path).exists())
         val movedDestination = File(repo.driveBDir, "drag_test.txt")

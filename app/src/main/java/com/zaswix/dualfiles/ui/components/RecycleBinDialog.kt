@@ -54,11 +54,12 @@ fun RecycleBinDialog(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             } else {
+                val totalBinBytes = entries.sumOf { it.sizeBytes }
                 Column {
                     Text(
-                        "Auto-removed after 30 days",
+                        "Warning: Items in the Recycle Bin still use ${Formatter.formatShortFileSize(context, totalBinBytes)} of storage on their original volumes until emptied or auto-removed after 30 days.",
                         style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = MaterialTheme.colorScheme.tertiary,
                         modifier = Modifier.padding(bottom = 8.dp)
                     )
                     LazyColumn(modifier = Modifier.heightIn(max = 360.dp)) {
