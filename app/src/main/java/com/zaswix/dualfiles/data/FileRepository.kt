@@ -978,7 +978,7 @@ class FileRepository(
         check(tmpMeta.renameTo(finalMeta)) { "Failed to commit trash metadata." }
     }
 
-    private fun migrateLegacyTrashIfNeeded() {
+    private suspend fun migrateLegacyTrashIfNeeded() {
         for (legacyRoot in legacyTrashRoots()) {
             val legacyEntries = legacyRoot.listFiles()?.filter { it.isDirectory }.orEmpty()
             for (oldDir in legacyEntries) {
@@ -1763,7 +1763,7 @@ class FileRepository(
         return false
     }
 
-    private fun moveItemSafely(src: File, dst: File) {
+    private suspend fun moveItemSafely(src: File, dst: File) {
         check(!dst.exists()) { "Destination '${dst.name}' already exists." }
         val dstParent = dst.parentFile ?: error("Destination parent missing.")
         if (isSameVolume(src, dstParent) && src.renameTo(dst)) {
