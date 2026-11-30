@@ -18,7 +18,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
 import java.io.FileOutputStream
-import java.nio.file.Files
+import java.util.UUID
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
@@ -34,7 +34,7 @@ class FileRepositorySafetyTest {
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
-        tempVolume = Files.createTempDirectory("dualfiles_safety_test").toFile()
+        tempVolume = File(context.cacheDir, "safety_test_${UUID.randomUUID()}").apply { mkdirs() }
         repo = FileRepository(context, extraVolumeRoots = listOf(tempVolume))
     }
 

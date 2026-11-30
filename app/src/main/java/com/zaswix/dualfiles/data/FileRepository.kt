@@ -9,6 +9,7 @@ import android.os.StatFs
 import android.os.storage.StorageManager
 import android.provider.OpenableColumns
 import android.system.Os
+import android.system.OsConstants
 import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
 import com.zaswix.dualfiles.model.BreadcrumbSegment
@@ -1550,16 +1551,30 @@ class FileRepository(
         if (canonicalPath.endsWith(File.separator)) canonicalPath else canonicalPath + File.separator
 
     private fun isSymlink(file: File): Boolean {
-        return runCatching { Files.isSymbolicLink(file.toPath()) }.getOrDefault(false)
+        val lstatMode = runCatching { Os.lstat(file.absolutePath).st_mode }.getOrNull()
+        if (lstatMode != null) {
+            return OsConstants.S_ISLNK(lstatMode)
+        }
+        if (Build.VERSION.SDK_INT >= 26) {
+            return runCatching { Files.isSymbolicLink(file.toPath()) }.getOrDefault(false)
+        }
+        return runCatching {
+            val canonParent = file.parentFile?.canonicalFile ?: return@runCatching false
+            val fileInCanonParent = File(canonParent, file.name)
+            fileInCanonParent.canonicalFile != fileInCanonParent.absoluteFile
+        }.getOrDefault(false)
     }
 
     private fun isSameVolume(a: File, b: File): Boolean {
         val devA = runCatching { Os.stat(a.absolutePath).st_dev }.getOrNull()
         val devB = runCatching { Os.stat(b.absolutePath).st_dev }.getOrNull()
         if (devA != null && devB != null) return devA == devB
-        return runCatching {
-            Files.getFileStore(a.toPath()) == Files.getFileStore(b.toPath())
-        }.getOrDefault(false)
+        if (Build.VERSION.SDK_INT >= 26) {
+            return runCatching {
+                Files.getFileStore(a.toPath()) == Files.getFileStore(b.toPath())
+            }.getOrDefault(false)
+        }
+        return false
     }
 
     private fun moveItemSafely(src: File, dst: File) {

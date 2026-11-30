@@ -58,6 +58,13 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: ./gradlew clean assembleDebug assembleRelease lint test --stacktrace
 
+      - name: Dump Lint Report on Failure
+        if: failure()
+        run: |
+          if [ -f app/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt ]; then
+            cat app/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt
+          fi
+
       - name: Locate Built APK
         id: locate-apk
         run: |
