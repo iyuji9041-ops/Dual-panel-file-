@@ -1,33 +1,62 @@
-# DualFiles Material
+# DualFiles Material (`com.zaswix.dualfiles`)
 
-DualFiles Material is an offline dual-pane file manager for Android built with Kotlin, Jetpack Compose, and Material 3.
+DualFiles Material is a privacy-first, 100% offline dual-pane Android file manager built with Kotlin, Jetpack Compose, and Material 3.
 
 ## Features
 
-- **Dual-Pane Interface**: Side-by-side (landscape/tablet) or top-and-bottom (portrait) browsing.
-- **Drag and Drop**: Cross-pane drag-and-drop copy and move transfers.
-- **Archive Management**: ZIP compression and extraction.
-- **Storage Analytics**: Internal and removable storage breakdown by category.
-- **Material 3 Theming**: Dynamic color and light/dark theme support.
-- **Offline by Design**: No `INTERNET` permission.
+- **Dual-Pane Browsing**: Independent left/right (landscape & tablet) or top/bottom (portrait) file panes with breadcrumb navigation, list/grid views, sorting, category filters, and hidden-file toggle.
+- **Cross-Pane Drag & Drop**: Long-press any item or multi-selection and drag it into the target pane or destination folder for Copy or Move, with edge auto-scroll, item count badge, and haptic feedback.
+- **Safe Batch Operation Engine**:
+  - Single-queue scheduler (`OperationManager`): overlapping path operations run sequentially while disjoint operations run in parallel.
+  - Background `ForegroundService` (`dataSync`) with live byte/file progress, Android 14+ foreground service compliance, Android 15 `onTimeout` handling, and one-tap **Cancel**.
+  - Same-volume atomic rename or cross-volume `.part` staged transfers verified by byte length, SHA-256 checksum (for files <= 32 MB), and preserved timestamps.
+  - Crash/kill recovery journal (`OperationJournal`) that cleans up orphaned `.part` staging files on startup.
+  - Interactive conflict resolution dialog (**Keep Both**, **Skip**, **Replace**, with **Apply to all**), Snackbar **Undo**, and per-item **Details** breakdown.
+- **Soft Recycle Bin**: Per-volume `.dualfiles_trash` folders with UUID metadata, restore with collision-safe naming (`name (restored).ext`), 30-day automatic purge, and storage warning when space is tight.
+- **ZIP Archives**: Compress and extract `.zip` files with UTF-8 filenames, zip-slip canonical path defense, entry/size/free-space limits, and clean `.part` staging.
+- **Built-In Viewers & Analytics**:
+  - Swipeable full-screen image and video gallery (`MediaGalleryViewer`) with 2048 px downsampling and proper `VideoView` resource cleanup.
+  - Lightweight text viewer/editor (capped at 64 KB) and storage breakdown sheet across internal and removable volumes.
+- **Responsive Navigation & Accessibility**: Debounced recursive search (capped at depth 5 / 500 results / 2.5 s), `FileObserver` live directory watcher, pull-to-refresh, SAF (`OpenDocumentTree`) fallback for restricted directories, Material 3 / Frosted AMOLED Dark & Light themes, TalkBack labels, 48 dp touch targets, and predictive back support.
 
-## Building
+## Permissions & Why Each Is Required
 
-### Debug Build
+DualFiles Material declares **no `INTERNET` permission** and has zero network capabilities. Only local file management and foreground progress notifications are requested:
+
+| Permission | Scope | Reason |
+| :--- | :--- | :--- |
+| `MANAGE_EXTERNAL_STORAGE` | Android 11+ (API 30+) | Core functionality: browse, copy, move, rename, compress, extract, and delete files across shared internal storage, SD cards, and USB OTG volumes. |
+| `READ_EXTERNAL_STORAGE` | `maxSdkVersion="32"` | Legacy read access on Android 7.0–12L devices. |
+| `WRITE_EXTERNAL_STORAGE` | `maxSdkVersion="29"` | Legacy write access on Android 7.0–10 devices. |
+| `FOREGROUND_SERVICE` & `FOREGROUND_SERVICE_DATA_SYNC` | Android 9+ / 14+ | Keep long-running copy, move, compress, and extract operations alive reliably when the user switches apps. |
+| `POST_NOTIFICATIONS` | Android 13+ (API 33+) | Optional notification showing active transfer progress and a **Cancel** action (transfers still work if denied). |
+
+## Known Limitations
+
+- **Restricted System Folders (`Android/data` & `Android/obb`)**: Android 11+ blocks direct filesystem access to other apps' private `Android/data` and `Android/obb` directories. DualFiles Material detects this state cleanly and offers a **Grant folder access (SAF)** button (`OpenDocumentTree`), though newer Android versions also restrict system file-picker grants on `Android/data` itself.
+- **Local & Removable Storage Only**: No cloud drives, SMB, FTP, or WebDAV in v1.0.0.
+- **ZIP Archives Only**: `.zip` creation and extraction are supported; `.rar`, `.7z`, and `.tar` are not yet supported.
+
+## Building & Verification
+
+> **Requirements**: JDK 21, Android Gradle Plugin 9.5.0, Gradle 9.6.1 (`compileSdk 37.1`, `targetSdk 37`, `minSdk 24`).
+
 ```bash
+# Debug APK
 ./gradlew assembleDebug
-```
 
-### Verification (Lint, Tests, Release Build)
-```bash
+# Full CI verification (clean build, unit & Robolectric tests, lint, release APK)
 ./gradlew clean assembleDebug assembleRelease lint test
+
+# Play Store signed App Bundle
+./gradlew bundleRelease
 ```
 
 ### Release Signing Setup
 
-Release builds read signing configuration from a git-ignored `keystore.properties` file in the repository root, or from environment variables (`KEYSTORE_PATH`, `STORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`). If neither is provided, `assembleRelease` still succeeds as an unsigned build.
+Release builds read credentials from either environment variables (`KEYSTORE_PATH`, `STORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`) or a git-ignored `keystore.properties` file in the repository root. If neither is set, `assembleRelease` builds an unsigned APK with a Gradle warning.
 
-1. Generate an upload keystore using `keytool`:
+1. Generate an upload keystore:
    ```bash
    keytool -genkeypair -v \
      -keystore my-upload-key.jks \
@@ -36,18 +65,19 @@ Release builds read signing configuration from a git-ignored `keystore.propertie
      -keysize 2048 \
      -validity 10000
    ```
-2. Create `keystore.properties` (already ignored by `.gitignore`) in the repository root:
+2. Create `keystore.properties` in the repository root (already listed in `.gitignore`):
    ```properties
    storeFile=my-upload-key.jks
    storePassword=YOUR_STORE_PASSWORD
    keyAlias=upload
    keyPassword=YOUR_KEY_PASSWORD
    ```
-3. Build the signed release APK or bundle:
+3. Build release outputs:
    ```bash
    ./gradlew assembleRelease bundleRelease
    ```
+4. For GitHub Actions CI/CD, configure repository secrets `RELEASE_KEYSTORE_BASE64`, `STORE_PASSWORD`, `KEY_ALIAS`, and `KEY_PASSWORD`.
 
 ## License
 
-Licensed under the Apache 2.0 License.
+Licensed under the Apache License, Version 2.0.

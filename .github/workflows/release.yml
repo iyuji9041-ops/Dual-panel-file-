@@ -56,7 +56,17 @@ jobs:
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: ./gradlew clean assembleDebug assembleRelease lint test --stacktrace
+        run: ./gradlew clean assembleDebug assembleRelease bundleRelease compileDebugAndroidTestKotlin lint test --stacktrace
+
+      - name: Verify Merged Release Manifest Omits INTERNET Permission
+        run: |
+          MANIFEST="app/build/intermediates/merged_manifest/release/processReleaseManifest/AndroidManifest.xml"
+          test -f "$MANIFEST"
+          if grep -q "android.permission.INTERNET" "$MANIFEST"; then
+            echo "ERROR: Unexpected INTERNET permission found in merged release manifest!"
+            exit 1
+          fi
+          echo "Confirmed: android.permission.INTERNET is absent from $MANIFEST"
 
       - name: Dump Lint Report on Failure
         if: failure()
@@ -76,11 +86,13 @@ jobs:
           echo "Found APK: $APK_PATH"
           echo "apk_path=$APK_PATH" >> "$GITHUB_OUTPUT"
 
-      - name: Upload APK as Workflow Artifact
+      - name: Upload Release Artifacts (APK & AAB)
         uses: actions/upload-artifact@v4
         with:
-          name: DualFiles-release-apk
-          path: app/build/outputs/apk/release/*.apk
+          name: DualFiles-release-artifacts
+          path: |
+            app/build/outputs/apk/release/*.apk
+            app/build/outputs/bundle/release/*.aab
           retention-days: 30
 
       - name: Determine Release Tag
