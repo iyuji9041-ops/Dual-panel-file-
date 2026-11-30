@@ -1,6 +1,7 @@
 package com.zaswix.dualfiles
 
 import android.app.Application
+import android.os.Looper
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
@@ -35,6 +36,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -207,10 +209,13 @@ class DualFileUiTest {
     fun `back navigation clears selection first then navigates up`() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val vm = DualFileViewModel(app)
-        composeRule.waitUntil(5_000L) {
-            vm.uiState.value.leftPane.rootPath.isNotBlank()
+        val deadline = System.currentTimeMillis() + 5_000L
+        while (vm.uiState.value.leftPane.rootPath.isBlank() && System.currentTimeMillis() < deadline) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(20)
         }
         val rootPath = vm.uiState.value.leftPane.rootPath
+        assertTrue("Expected rootPath to be initialized", rootPath.isNotBlank())
         val subFolder = java.io.File(rootPath, "Photos").apply { mkdirs() }
 
         vm.navigateToDirectory(PaneId.LEFT, subFolder.absolutePath)
