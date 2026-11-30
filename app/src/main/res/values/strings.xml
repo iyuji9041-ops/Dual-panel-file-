@@ -3,24 +3,131 @@
     <string name="subtitle_dual_pane">Material 3 Dual-Pane File Manager</string>
     <string name="pane_left_label">Pane A</string>
     <string name="pane_right_label">Pane B</string>
-    <string name="action_move_mode">Move on Drop</string>
-    <string name="action_copy_mode">Copy on Drop</string>
-    <string name="action_split_horizontal">Side-by-Side</string>
-    <string name="action_split_vertical">Top-and-Bottom</string>
-    <string name="action_swap_panes">Swap Panes</string>
-    <string name="action_sync_panes">Mirror Path</string>
-    <string name="action_new_folder">New Folder</string>
-    <string name="action_new_file">New File</string>
-    <string name="action_import_saf">Import Files</string>
+
+    <!-- Permissions & Startup -->
+    <string name="perm_all_files_title">Allow access to all files</string>
+    <string name="perm_all_files_body">To browse your phone storage and SD card, this file manager needs "All files access". Everything stays on your device: the app has no internet permission.</string>
+    <string name="action_allow">Allow</string>
+    <string name="action_not_now">Not now</string>
+
+    <!-- Top & Bottom Bars -->
+    <string name="items_count">%1$d items</string>
+    <string name="cd_transfer_history">Transfer history and undo</string>
+    <string name="cd_more_options">More options</string>
+    <string name="action_add_photos_videos">Add photos &amp; videos</string>
+    <string name="action_top_bottom_panes">Top / bottom panes</string>
+    <string name="action_side_by_side_panes">Side-by-side panes</string>
+    <string name="action_recycle_bin">Recycle bin</string>
+    <string name="action_storage_theme">Storage &amp; theme</string>
+    <string name="action_light_theme">Light theme</string>
+    <string name="action_dark_theme">Dark theme</string>
+
+    <string name="cd_go_up_pane">Go to parent folder in %1$s</string>
+    <string name="cd_copy_move_other_pane">Copy or move to the other pane</string>
+    <string name="cd_new_item_pane">New file or folder in %1$s</string>
+    <string name="cd_mirror_folder">Mirror this folder to the other pane</string>
+    <string name="cd_swap_panes">Swap panes</string>
+    <string name="action_new_folder">New folder</string>
+    <string name="action_new_empty_file">New empty file</string>
+    <string name="action_import_saf">Import files</string>
+
+    <!-- Pane Header, Search & Filters -->
+    <string name="cd_select_storage">Select storage location (%1$s)</string>
+    <string name="cd_pane_options">Pane options for %1$s</string>
+    <string name="action_search">Search</string>
+    <string name="action_close_search">Close search</string>
+    <string name="action_grid_view">Grid view</string>
+    <string name="action_list_view">List view</string>
+    <string name="action_sort_by">Sort by…</string>
+    <string name="action_show_hidden">Show hidden files</string>
+    <string name="action_hide_hidden">Hide hidden files</string>
+    <string name="search_filter_hint">Filter…</string>
+    <string name="cd_clear_search">Clear search</string>
+    <string name="searching_label">Searching…</string>
+    <string name="search_results_count">%1$d results</string>
+    <string name="search_result_single">1 result</string>
+    <string name="filter_all">All</string>
+    <string name="free_space_label">%1$s free</string>
+
+    <!-- Selection & Item Actions -->
+    <string name="cd_clear_selection">Clear selection</string>
+    <string name="selected_count">%1$d selected</string>
+    <string name="cd_select_all">Select all in pane</string>
+    <string name="cd_move_selected">Move selected to other pane</string>
+    <string name="cd_copy_selected">Copy selected to other pane</string>
+    <string name="cd_compress_selected">Compress selected to ZIP</string>
+    <string name="cd_share_selected">Share selected files</string>
+    <string name="cd_delete_selected">Delete selected items</string>
+    <string name="cd_drag_handle">Drag %1$s to move or copy</string>
+    <string name="cd_item_actions">Actions for %1$s</string>
+
+    <string name="action_move_to_pane">Move to %1$s</string>
+    <string name="action_copy_to_pane">Copy to %1$s</string>
+    <string name="action_share">Share</string>
+    <string name="action_open_with">Open with…</string>
+    <string name="action_add_favorite">Add to favorites</string>
+    <string name="action_remove_favorite">Remove favorite</string>
+    <string name="action_folder_properties">Folder Properties</string>
+    <string name="action_file_details">File Details &amp; Checksum</string>
+    <string name="action_rename">Rename</string>
     <string name="action_compress_zip">Compress to ZIP</string>
-    <string name="action_extract_zip">Extract Here</string>
-    <string name="action_transfer_history">Transfer Log</string>
-    <string name="action_storage_insights">Storage Insights</string>
+    <string name="action_extract_zip_here">Extract ZIP Here</string>
+    <string name="action_extract_zip_pane">Extract ZIP to %1$s</string>
+    <string name="action_delete">Delete</string>
+
+    <!-- Empty & Restricted States -->
+    <string name="empty_folder_title">No files in this folder</string>
+    <string name="empty_folder_subtitle">Drop files here from the other pane, or add real photos, videos, and files from your phone.</string>
+    <string name="action_add_photos_videos_short">Add Photos/Videos</string>
+    <string name="restricted_title">Folder blocked by Android</string>
+    <string name="unreadable_title">Cannot read folder</string>
+    <string name="action_back">Back</string>
+    <string name="action_open_via_saf">Open via SAF</string>
+
+    <!-- Drag & Drop -->
+    <string name="drop_release_folder">Release to Copy or Move into \"%1$s\"</string>
+    <string name="drop_release_here">Release to drop into this folder</string>
+    <string name="drop_hold_parent">Hold here to go up</string>
+    <string name="drag_drop_into_folder">Drop into \"%1$s\" (Copy / Move)</string>
+    <string name="drag_drop_into_pane">Drop in %1$s (Copy / Move)</string>
+    <string name="drag_hold_folder_hint">Hold over a folder to open it</string>
+
+    <!-- Dialogs, Operations & Snackbar -->
     <string name="action_undo">Undo</string>
-    <string name="search_placeholder">Search files in both panes…</string>
-    <string name="empty_folder_title">Folder is empty</string>
-    <string name="empty_folder_subtitle">Drag and drop files here from the other pane or create a new item.</string>
-    <string name="drop_zone_move_here">Drop to MOVE into %1$s</string>
-    <string name="drop_zone_copy_here">Drop to COPY into %1$s</string>
-    <string name="drop_zone_folder_target">Drop into folder \"%1$s\"</string>
+    <string name="action_details">Details</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_close">Close</string>
+    <string name="action_copy_here">Copy Here</string>
+    <string name="action_move_here">Move Here</string>
+    <string name="action_skip">Skip</string>
+    <string name="action_keep_both">Keep both</string>
+    <string name="action_replace">Replace</string>
+    <string name="conflict_title">Destination already exists</string>
+    <string name="conflict_message">\'%1$s\' already exists at the destination.</string>
+    <string name="conflict_apply_all">Apply to all conflicts in this batch</string>
+    <string name="operation_details_title">Operation Details</string>
+
+    <string name="exit_ops_running_title">File operations still running</string>
+    <string name="exit_ops_running_body">There are active file operations running. Would you like to keep them running in the background or cancel them?</string>
+    <string name="action_keep_running">Keep running</string>
+    <string name="action_cancel_and_stay">Cancel operations</string>
+
+    <!-- Recycle Bin -->
+    <string name="recycle_bin_title">Recycle Bin</string>
+    <string name="recycle_bin_empty">Nothing here. Deleted files wait here for 30 days before they are removed for good.</string>
+    <string name="recycle_bin_space_warning">Warning: Items in the Recycle Bin still use %1$s of storage on their original volumes until emptied or auto-removed after 30 days.</string>
+    <string name="action_empty_bin">Empty bin</string>
+    <string name="cd_restore_item">Restore %1$s</string>
+    <string name="cd_delete_forever">Delete %1$s forever</string>
+
+    <!-- Media Gallery -->
+    <string name="cd_close_gallery">Close gallery</string>
+    <string name="cd_file_details">File details</string>
+    <string name="cd_delete_media">Delete media</string>
+    <string name="gallery_video_hint">Built-in Video Player</string>
+    <string name="gallery_photo_hint">Pinch or Double-Tap to Zoom</string>
+    <string name="gallery_swipe_hint">Swipe left/right to browse folder media</string>
+    <string name="action_phone_gallery">Phone Gallery</string>
+    <string name="video_external_hint">Codec requires external video player</string>
+    <string name="action_play_external_video">Play in Phone Video Player</string>
 </resources>

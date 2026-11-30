@@ -26,8 +26,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.zaswix.dualfiles.R
 import com.zaswix.dualfiles.data.TrashEntry
 import java.io.File
 import java.text.DateFormat
@@ -46,18 +48,21 @@ fun RecycleBinDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-        title = { Text("Recycle Bin") },
+        title = { Text(stringResource(R.string.recycle_bin_title)) },
         text = {
             if (entries.isEmpty()) {
                 Text(
-                    "Nothing here. Deleted files wait here for 30 days before they are removed for good.",
+                    stringResource(R.string.recycle_bin_empty),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             } else {
                 val totalBinBytes = entries.sumOf { it.sizeBytes }
                 Column {
                     Text(
-                        "Warning: Items in the Recycle Bin still use ${Formatter.formatShortFileSize(context, totalBinBytes)} of storage on their original volumes until emptied or auto-removed after 30 days.",
+                        stringResource(
+                            R.string.recycle_bin_space_warning,
+                            Formatter.formatShortFileSize(context, totalBinBytes)
+                        ),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.tertiary,
                         modifier = Modifier.padding(bottom = 8.dp)
@@ -101,14 +106,14 @@ fun RecycleBinDialog(
                                 IconButton(onClick = { onRestore(entry.id) }) {
                                     Icon(
                                         Icons.Default.Restore,
-                                        contentDescription = "Restore ${entry.name}",
+                                        contentDescription = stringResource(R.string.cd_restore_item, entry.name),
                                         tint = MaterialTheme.colorScheme.primary
                                     )
                                 }
                                 IconButton(onClick = { onDeleteForever(entry.id) }) {
                                     Icon(
                                         Icons.Default.DeleteForever,
-                                        contentDescription = "Delete ${entry.name} forever",
+                                        contentDescription = stringResource(R.string.cd_delete_forever, entry.name),
                                         tint = MaterialTheme.colorScheme.error
                                     )
                                 }
@@ -121,10 +126,13 @@ fun RecycleBinDialog(
         },
         confirmButton = {
             TextButton(onClick = onEmptyBin, enabled = entries.isNotEmpty()) {
-                Text("Empty bin", color = if (entries.isNotEmpty()) MaterialTheme.colorScheme.error
-                else MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    stringResource(R.string.action_empty_bin),
+                    color = if (entries.isNotEmpty()) MaterialTheme.colorScheme.error
+                    else MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Close") } }
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_close)) } }
     )
 }

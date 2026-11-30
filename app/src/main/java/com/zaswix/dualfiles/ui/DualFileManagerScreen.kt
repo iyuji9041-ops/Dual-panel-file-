@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
@@ -62,8 +63,10 @@ import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.SyncAlt
 import androidx.compose.material.icons.filled.VerticalSplit
 import androidx.compose.material.icons.filled.ViewStream
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -76,7 +79,9 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -93,9 +98,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.zaswix.dualfiles.R
 import com.zaswix.dualfiles.data.OperationManager
 import com.zaswix.dualfiles.model.FileItem
 import com.zaswix.dualfiles.model.ItemTransferStatus
@@ -170,15 +177,35 @@ fun DualFileManagerScreen(
         }
     }
 
+    val dragDropState = rememberDualPaneDragDropState { payload, targetPane, targetFolderPath ->
+        viewModel.onDropItems(
+            payload = payload,
+            targetPaneId = targetPane,
+            targetFolderOverridePath = targetFolderPath
+        )
+    }
+
+    // Never leave a ghost drag on rotation or screen disposal.
+    DisposableEffect(dragDropState) {
+        onDispose { dragDropState.cancelDrag() }
+    }
+
     val activePaneState = uiState.pane(uiState.activePane)
-    val canHandleBack = activePaneState.selectedPaths.isNotEmpty() ||
-        activePaneState.breadcrumbs.size > 1
+    var showRunningOpsExitConfirm by remember { mutableStateOf(false) }
+    val hasRunningOps = uiState.activeOperations.isNotEmpty()
+    val canHandleBack = dragDropState.isDragging ||
+        activePaneState.selectedPaths.isNotEmpty() ||
+        activePaneState.breadcrumbs.size > 1 ||
+        activePaneState.safTreeUri != null ||
+        hasRunningOps
 
     BackHandler(enabled = canHandleBack) {
-        if (activePaneState.selectedPaths.isNotEmpty()) {
-            viewModel.clearSelection(uiState.activePane)
-        } else {
-            viewModel.navigateUp(uiState.activePane)
+        when {
+            dragDropState.isDragging -> dragDropState.cancelDrag()
+            activePaneState.selectedPaths.isNotEmpty() -> viewModel.clearSelection(uiState.activePane)
+            activePaneState.breadcrumbs.size > 1 || activePaneState.safTreeUri != null ->
+                viewModel.navigateUp(uiState.activePane)
+            hasRunningOps -> showRunningOpsExitConfirm = true
         }
     }
 
@@ -198,14 +225,6 @@ fun DualFileManagerScreen(
             result == SnackbarResult.ActionPerformed && hasOperationDetails -> viewModel.setOperationDetailsVisible(true)
             else -> viewModel.clearStatusMessage()
         }
-    }
-
-    val dragDropState = rememberDualPaneDragDropState { payload, targetPane, targetFolderPath ->
-        viewModel.onDropItems(
-            payload = payload,
-            targetPaneId = targetPane,
-            targetFolderOverridePath = targetFolderPath
-        )
     }
 
     var showRecycleBin by remember { mutableStateOf(false) }
@@ -654,6 +673,27 @@ fun DualFileManagerScreen(
         }
     }
 
+    if (showRunningOpsExitConfirm) {
+        AlertDialog(
+            onDismissRequest = { showRunningOpsExitConfirm = false },
+            title = { Text(stringResource(R.string.exit_ops_running_title)) },
+            text = { Text(stringResource(R.string.exit_ops_running_body)) },
+            confirmButton = {
+                Button(onClick = { showRunningOpsExitConfirm = false }) {
+                    Text(stringResource(R.string.action_keep_running))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    uiState.activeOperations.forEach { viewModel.cancelOperation(it.operationId) }
+                    showRunningOpsExitConfirm = false
+                }) {
+                    Text(stringResource(R.string.action_cancel_and_stay), color = MaterialTheme.colorScheme.error)
+                }
+            }
+        )
+    }
+
     // Destination conflict dialog (Keep both / Replace / Skip / Apply to all)
     uiState.activeConflict?.let { conflict ->
         ConflictResolutionDialog(
@@ -803,7 +843,7 @@ private fun DualFilesTopControlBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(48.dp)
+                .defaultMinSize(minHeight = 48.dp)
                 .padding(start = 12.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -816,7 +856,7 @@ private fun DualFilesTopControlBar(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "$itemCount items",
+                    text = stringResource(R.string.items_count, itemCount),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1
@@ -827,7 +867,7 @@ private fun DualFilesTopControlBar(
             IconButton(
                 onClick = onOpenTransferLog,
                 modifier = Modifier
-                    .size(40.dp)
+                    .minimumInteractiveComponentSize()
                     .testTag("transfer_history_button")
             ) {
                 BadgedBox(
@@ -842,7 +882,7 @@ private fun DualFilesTopControlBar(
                 ) {
                     Icon(
                         imageVector = Icons.Default.History,
-                        contentDescription = "Transfer history and undo",
+                        contentDescription = stringResource(R.string.cd_transfer_history),
                         tint = MaterialTheme.colorScheme.onSurface
                     )
                 }
@@ -852,18 +892,18 @@ private fun DualFilesTopControlBar(
                 IconButton(
                     onClick = { menuOpen = true },
                     modifier = Modifier
-                        .size(40.dp)
+                        .minimumInteractiveComponentSize()
                         .testTag("top_overflow_button")
                 ) {
                     Icon(
                         imageVector = Icons.Default.MoreVert,
-                        contentDescription = "More",
+                        contentDescription = stringResource(R.string.cd_more_options),
                         tint = MaterialTheme.colorScheme.onSurface
                     )
                 }
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                     DropdownMenuItem(
-                        text = { Text("Add photos & videos") },
+                        text = { Text(stringResource(R.string.action_add_photos_videos)) },
                         leadingIcon = { Icon(Icons.Default.PhotoLibrary, contentDescription = null) },
                         onClick = { menuOpen = false; onQuickAddMedia() },
                         modifier = Modifier.testTag("quick_add_media_button")
@@ -871,8 +911,8 @@ private fun DualFilesTopControlBar(
                     DropdownMenuItem(
                         text = {
                             Text(
-                                if (splitOrientation == SplitOrientation.HORIZONTAL) "Top / bottom panes"
-                                else "Side-by-side panes"
+                                if (splitOrientation == SplitOrientation.HORIZONTAL) stringResource(R.string.action_top_bottom_panes)
+                                else stringResource(R.string.action_side_by_side_panes)
                             )
                         },
                         leadingIcon = {
@@ -887,19 +927,19 @@ private fun DualFilesTopControlBar(
                     )
                     HorizontalDivider()
                     DropdownMenuItem(
-                        text = { Text("Recycle bin") },
+                        text = { Text(stringResource(R.string.action_recycle_bin)) },
                         leadingIcon = { Icon(Icons.Default.DeleteOutline, contentDescription = null) },
                         onClick = { menuOpen = false; onOpenRecycleBin() },
                         modifier = Modifier.testTag("recycle_bin_button")
                     )
                     DropdownMenuItem(
-                        text = { Text("Storage & theme") },
+                        text = { Text(stringResource(R.string.action_storage_theme)) },
                         leadingIcon = { Icon(Icons.Default.PieChart, contentDescription = null) },
                         onClick = { menuOpen = false; onOpenStorageInsights() },
                         modifier = Modifier.testTag("storage_insights_button")
                     )
                     DropdownMenuItem(
-                        text = { Text(if (isDarkTheme) "Light theme" else "Dark theme") },
+                        text = { Text(if (isDarkTheme) stringResource(R.string.action_light_theme) else stringResource(R.string.action_dark_theme)) },
                         leadingIcon = {
                             Icon(
                                 if (isDarkTheme) Icons.Default.LightMode else Icons.Default.DarkMode,
@@ -947,13 +987,13 @@ private fun DualBottomActionBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(44.dp),
+                .defaultMinSize(minHeight = 48.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            BottomBarIcon(Icons.Default.ArrowUpward, "Go to parent folder in $activePaneTitle", "bottom_up", onClick = onUp)
+            BottomBarIcon(Icons.Default.ArrowUpward, stringResource(R.string.cd_go_up_pane, activePaneTitle), "bottom_up", onClick = onUp)
             BottomBarIcon(
                 icon = Icons.AutoMirrored.Filled.DriveFileMove,
-                description = "Copy or move to the other pane",
+                description = stringResource(R.string.cd_copy_move_other_pane),
                 tag = "bottom_transfer",
                 enabled = transferEnabled,
                 tint = if (activeHasSelection && transferEnabled) MaterialTheme.colorScheme.primary
@@ -961,33 +1001,38 @@ private fun DualBottomActionBar(
                 onClick = onTransfer
             )
             Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                IconButton(onClick = { addMenuOpen = true }, modifier = Modifier.testTag("bottom_add")) {
+                IconButton(
+                    onClick = { addMenuOpen = true },
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("bottom_add")
+                ) {
                     Icon(
                         Icons.Default.Add,
-                        contentDescription = "New file or folder in $activePaneTitle",
+                        contentDescription = stringResource(R.string.cd_new_item_pane, activePaneTitle),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 DropdownMenu(expanded = addMenuOpen, onDismissRequest = { addMenuOpen = false }) {
                     DropdownMenuItem(
-                        text = { Text("New folder") },
+                        text = { Text(stringResource(R.string.action_new_folder)) },
                         leadingIcon = { Icon(Icons.Default.CreateNewFolder, contentDescription = null) },
                         onClick = { addMenuOpen = false; onNewFolder() }
                     )
                     DropdownMenuItem(
-                        text = { Text("New empty file") },
+                        text = { Text(stringResource(R.string.action_new_empty_file)) },
                         leadingIcon = { Icon(Icons.Default.NoteAdd, contentDescription = null) },
                         onClick = { addMenuOpen = false; onNewFile() }
                     )
                     DropdownMenuItem(
-                        text = { Text("Import files") },
+                        text = { Text(stringResource(R.string.action_import_saf)) },
                         leadingIcon = { Icon(Icons.Default.FileOpen, contentDescription = null) },
                         onClick = { addMenuOpen = false; onImportFiles() }
                     )
                 }
             }
-            BottomBarIcon(Icons.Default.SyncAlt, "Mirror this folder to the other pane", "bridge_sync_dir", onClick = onMirror)
-            BottomBarIcon(Icons.Default.SwapHoriz, "Swap panes", "swap_panes_button", onClick = onSwap)
+            BottomBarIcon(Icons.Default.SyncAlt, stringResource(R.string.cd_mirror_folder), "bridge_sync_dir", onClick = onMirror)
+            BottomBarIcon(Icons.Default.SwapHoriz, stringResource(R.string.cd_swap_panes), "swap_panes_button", onClick = onSwap)
         }
     }
 }
@@ -1002,7 +1047,13 @@ private fun RowScope.BottomBarIcon(
     onClick: () -> Unit
 ) {
     Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
-        IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.testTag(tag)) {
+        IconButton(
+            onClick = onClick,
+            enabled = enabled,
+            modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .testTag(tag)
+        ) {
             Icon(imageVector = icon, contentDescription = description, tint = tint)
         }
     }

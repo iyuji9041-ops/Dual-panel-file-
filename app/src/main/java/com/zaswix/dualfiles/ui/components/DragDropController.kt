@@ -43,10 +43,13 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import com.zaswix.dualfiles.R
 import com.zaswix.dualfiles.model.PaneId
 import com.zaswix.dualfiles.viewmodel.DragPayload
 import kotlin.math.roundToInt
@@ -248,13 +251,13 @@ fun FloatingDragPreviewOverlay(
 
                 val destinationText = when {
                     folderTarget != null -> {
-                        "Drop into \"${folderTarget.folderName}\" (Copy / Move)"
+                        stringResource(R.string.drag_drop_into_folder, folderTarget.folderName)
                     }
                     paneTarget != null && dragDropState.canDropOnPane(paneTarget) -> {
                         val paneName = if (paneTarget == PaneId.LEFT) leftPaneTitle else rightPaneTitle
-                        "Drop in $paneName (Copy / Move)"
+                        stringResource(R.string.drag_drop_into_pane, paneName)
                     }
-                    else -> "Hold over a folder to open it"
+                    else -> stringResource(R.string.drag_hold_folder_hint)
                 }
 
                 val containerColor = if (isValidDrop) {
@@ -338,20 +341,19 @@ fun FloatingDragPreviewOverlay(
                                 )
                             }
 
-                            if (payload.items.size > 1) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(24.dp)
-                                        .background(MaterialTheme.colorScheme.primary, CircleShape),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = payload.items.size.toString(),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onPrimary,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
+                            Box(
+                                modifier = Modifier
+                                    .size(24.dp)
+                                    .background(MaterialTheme.colorScheme.primary, CircleShape)
+                                    .testTag("drag_count_badge"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = payload.items.size.toString(),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    fontWeight = FontWeight.Bold
+                                )
                             }
                         }
 

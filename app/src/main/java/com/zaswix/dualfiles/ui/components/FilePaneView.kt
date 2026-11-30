@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -115,6 +116,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.lazy.LazyRow
@@ -139,6 +141,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import com.zaswix.dualfiles.R
 import com.zaswix.dualfiles.data.FavoritesStore
 import com.zaswix.dualfiles.data.FileActions
 import com.zaswix.dualfiles.data.OperationManager
@@ -258,12 +261,12 @@ fun FilePaneView(
     // Lets drag logic know which folder each pane is showing right now.
     SideEffect { dragDropState.registerPanePath(paneId, paneState.currentPath) }
 
-    // AUTO-SCROLL: while dragging, scroll this pane when the finger nears its top/bottom edge.
+    // AUTO-SCROLL: while dragging, scroll whichever pane the finger is inside when within 64 dp of top/bottom.
     LaunchedEffect(dragDropState.isDragging, paneState.viewMode) {
         if (!dragDropState.isDragging) return@LaunchedEffect
-        val edgePx = with(density) { 84.dp.toPx() }
+        val edgePx = with(density) { 64.dp.toPx() }
         val maxStepPx = with(density) { 26.dp.toPx() }
-        while (isActive && dragDropState.isDragging) {
+        while (coroutineContext.isActive && dragDropState.isDragging) {
             val area = dragDropState.listAreaOf(paneId)
             val p = dragDropState.pointerInRoot
             if (area != null && area.contains(p)) {
@@ -281,6 +284,18 @@ fun FilePaneView(
             // Content moved under a still finger -> re-evaluate which folder/pane is hovered.
             dragDropState.refreshHover()
             delay(16)
+        }
+    }
+
+    // HAPTIC FEEDBACK when entering a valid drop target (folder or pane).
+    val hoveredTargetKey = when {
+        dragDropState.hoveredFolder?.paneId == paneId -> "folder:${dragDropState.hoveredFolder?.folderPath}"
+        dragDropState.hoveredPane == paneId && dragDropState.canDropOnPane(paneId) -> "pane:$paneId"
+        else -> null
+    }
+    LaunchedEffect(hoveredTargetKey) {
+        if (hoveredTargetKey != null && dragDropState.isDragging) {
+            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         }
     }
 
@@ -341,7 +356,7 @@ fun FilePaneView(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(36.dp)
+                            .defaultMinSize(minHeight = 40.dp)
                             .padding(start = 6.dp, end = 0.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -349,6 +364,7 @@ fun FilePaneView(
                         Box {
                             Row(
                                 modifier = Modifier
+                                    .minimumInteractiveComponentSize()
                                     .clip(RoundedCornerShape(8.dp))
                                     .clickable {
                                         onFocusPane()
@@ -360,7 +376,7 @@ fun FilePaneView(
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Storage,
-                                    contentDescription = "Select storage location (${paneState.rootTitle})",
+                                    contentDescription = stringResource(R.string.cd_select_storage, paneState.rootTitle),
                                     tint = if (isActive) MaterialTheme.colorScheme.primary
                                     else MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(16.dp)
@@ -460,12 +476,12 @@ fun FilePaneView(
                                     showAddMenu = true
                                 },
                                 modifier = Modifier
-                                    .size(32.dp)
+                                    .minimumInteractiveComponentSize()
                                     .testTag("add_item_button_${paneId.name.lowercase()}")
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.MoreVert,
-                                    contentDescription = "Pane options for ${paneId.title}",
+                                    contentDescription = stringResource(R.string.cd_pane_options, paneId.title),
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(18.dp)
                                 )
@@ -476,7 +492,7 @@ fun FilePaneView(
                                 onDismissRequest = { showAddMenu = false }
                             ) {
                                 DropdownMenuItem(
-                                    text = { Text(if (showSearchField) "Close search" else "Search") },
+                                    text = { Text(if (showSearchField) stringResource(R.string.action_close_search) else stringResource(R.string.action_search)) },
                                     leadingIcon = {
                                         Icon(
                                             if (showSearchField) Icons.Default.Close else Icons.Default.Search,
@@ -495,8 +511,8 @@ fun FilePaneView(
                                 DropdownMenuItem(
                                     text = {
                                         Text(
-                                            if (paneState.viewMode == ViewLayoutMode.LIST) "Grid view"
-                                            else "List view"
+                                            if (paneState.viewMode == ViewLayoutMode.LIST) stringResource(R.string.action_grid_view)
+                                            else stringResource(R.string.action_list_view)
                                         )
                                     },
                                     leadingIcon = {
@@ -513,7 +529,7 @@ fun FilePaneView(
                                     modifier = Modifier.testTag("view_mode_${paneId.name.lowercase()}")
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("Sort by…") },
+                                    text = { Text(stringResource(R.string.action_sort_by)) },
                                     leadingIcon = {
                                         Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = null)
                                     },
@@ -524,7 +540,7 @@ fun FilePaneView(
                                     modifier = Modifier.testTag("sort_button_${paneId.name.lowercase()}")
                                 )
                                 DropdownMenuItem(
-                                    text = { Text(if (paneState.showHidden) "Hide hidden files" else "Show hidden files") },
+                                    text = { Text(if (paneState.showHidden) stringResource(R.string.action_hide_hidden) else stringResource(R.string.action_show_hidden)) },
                                     leadingIcon = {
                                         Icon(
                                             if (paneState.showHidden) Icons.Default.VisibilityOff else Icons.Default.Visibility,
@@ -646,10 +662,10 @@ fun FilePaneView(
                         )
                         if (paneState.searchQuery.isNotBlank()) {
                             Text(
-                                text = if (paneState.isSearching && paneState.isLoading) {
-                                    "Searching…"
-                                } else {
-                                    "${paneState.items.size} result${if (paneState.items.size == 1) "" else "s"}"
+                                text = when {
+                                    paneState.isSearching && paneState.isLoading -> stringResource(R.string.searching_label)
+                                    paneState.items.size == 1 -> stringResource(R.string.search_result_single)
+                                    else -> stringResource(R.string.search_results_count, paneState.items.size)
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.primary,
@@ -685,40 +701,42 @@ fun FilePaneView(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                             IconButton(
                                 onClick = onClearSelection,
-                                modifier = Modifier.size(30.dp)
+                                modifier = Modifier.minimumInteractiveComponentSize()
                             ) {
                                 Icon(
                                     Icons.Default.Close,
-                                    contentDescription = "Clear selection",
-                                    modifier = Modifier.size(16.dp)
+                                    contentDescription = stringResource(R.string.cd_clear_selection),
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
                             Text(
-                                text = "${paneState.selectedPaths.size} selected",
+                                text = stringResource(R.string.selected_count, paneState.selectedPaths.size),
                                 style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
 
                         val selectionBusy = OperationManager.pathsOverlap(paneState.selectedPaths, busyPaths)
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            horizontalArrangement = Arrangement.spacedBy(0.dp)
                         ) {
                             IconButton(
                                 onClick = onSelectAll,
-                                modifier = Modifier.size(32.dp)
+                                modifier = Modifier.minimumInteractiveComponentSize()
                             ) {
                                 Icon(
                                     Icons.Default.SelectAll,
-                                    contentDescription = "Select all in pane",
+                                    contentDescription = stringResource(R.string.cd_select_all),
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -726,12 +744,12 @@ fun FilePaneView(
                                 onClick = { onTransferSelectedToOpposite(DropActionMode.MOVE) },
                                 enabled = !selectionBusy,
                                 modifier = Modifier
-                                    .size(32.dp)
+                                    .minimumInteractiveComponentSize()
                                     .testTag("batch_move_${paneId.name.lowercase()}")
                             ) {
                                 Icon(
                                     Icons.AutoMirrored.Filled.DriveFileMove,
-                                    contentDescription = "Move selected to other pane",
+                                    contentDescription = stringResource(R.string.cd_move_selected),
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -739,12 +757,12 @@ fun FilePaneView(
                                 onClick = { onTransferSelectedToOpposite(DropActionMode.COPY) },
                                 enabled = !selectionBusy,
                                 modifier = Modifier
-                                    .size(32.dp)
+                                    .minimumInteractiveComponentSize()
                                     .testTag("batch_copy_${paneId.name.lowercase()}")
                             ) {
                                 Icon(
                                     Icons.Default.ContentCopy,
-                                    contentDescription = "Copy selected to other pane",
+                                    contentDescription = stringResource(R.string.cd_copy_selected),
                                     modifier = Modifier.size(17.dp)
                                 )
                             }
@@ -752,24 +770,24 @@ fun FilePaneView(
                                 onClick = { onRequestCompressItems(paneState.selectedPaths.toList()) },
                                 enabled = !selectionBusy,
                                 modifier = Modifier
-                                    .size(32.dp)
+                                    .minimumInteractiveComponentSize()
                                     .testTag("batch_zip_${paneId.name.lowercase()}")
                             ) {
                                 Icon(
                                     Icons.Default.Archive,
-                                    contentDescription = "Compress selected to ZIP",
+                                    contentDescription = stringResource(R.string.cd_compress_selected),
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
                             IconButton(
                                 onClick = { FileActions.share(context, paneState.selectedPaths) },
                                 modifier = Modifier
-                                    .size(32.dp)
+                                    .minimumInteractiveComponentSize()
                                     .testTag("batch_share_${paneId.name.lowercase()}")
                             ) {
                                 Icon(
                                     Icons.Default.Share,
-                                    contentDescription = "Share selected files",
+                                    contentDescription = stringResource(R.string.cd_share_selected),
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -777,12 +795,12 @@ fun FilePaneView(
                                 onClick = { onRequestDeleteItems(paneState.selectedPaths) },
                                 enabled = !selectionBusy,
                                 modifier = Modifier
-                                    .size(32.dp)
+                                    .minimumInteractiveComponentSize()
                                     .testTag("batch_delete_${paneId.name.lowercase()}")
                             ) {
                                 Icon(
                                     Icons.Default.DeleteOutline,
-                                    contentDescription = "Delete selected items",
+                                    contentDescription = stringResource(R.string.cd_delete_selected),
                                     tint = MaterialTheme.colorScheme.error,
                                     modifier = Modifier.size(18.dp)
                                 )
@@ -1001,6 +1019,7 @@ fun FilePaneView(
                                 paneId = paneId,
                                 item = item,
                                 isSelected = isSelected,
+                                isBusy = OperationManager.pathsOverlap(setOf(item.path), busyPaths),
                                 isHoveredAsDropFolder = isHoveredFolder,
                                 dragDropState = dragDropState,
                                 onTapItem = {
@@ -1021,6 +1040,12 @@ fun FilePaneView(
                                 onStartDrag = { startRootOffset ->
                                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                     onStartDragItem(item, startRootOffset)
+                                },
+                                onMoveToOpposite = {
+                                    onTransferSingleToOpposite(item, DropActionMode.MOVE)
+                                },
+                                onCopyToOpposite = {
+                                    onTransferSingleToOpposite(item, DropActionMode.COPY)
                                 }
                             )
                         }
@@ -1191,19 +1216,19 @@ private fun FileListRowItem(
                 )
             }
 
-            // Item Context Menu Button
+            // Item Context Menu Button (48dp minimum touch target for TalkBack & accessibility)
             Box {
                 IconButton(
                     onClick = { showItemMenu = true },
                     modifier = Modifier
-                        .size(28.dp)
+                        .minimumInteractiveComponentSize()
                         .testTag("item_menu_${item.name}")
                 ) {
                     Icon(
                         imageVector = Icons.Default.MoreVert,
-                        contentDescription = "More actions for ${item.name}",
+                        contentDescription = stringResource(R.string.cd_item_actions, item.name),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                 }
 
@@ -1385,15 +1410,19 @@ private fun FileGridCardItem(
     paneId: PaneId,
     item: FileItem,
     isSelected: Boolean,
+    isBusy: Boolean,
     isHoveredAsDropFolder: Boolean,
     dragDropState: DualPaneDragDropState,
     onTapItem: () -> Unit,
     onLongPressSelect: () -> Unit,
     onToggleSelect: () -> Unit,
-    onStartDrag: (Offset) -> Unit
+    onStartDrag: (Offset) -> Unit,
+    onMoveToOpposite: () -> Unit,
+    onCopyToOpposite: () -> Unit
 ) {
     val haptics = LocalHapticFeedback.current
     var handlePositionInRoot by remember { mutableStateOf(Offset.Zero) }
+    var showGridMenu by remember { mutableStateOf(false) }
 
     DisposableEffect(paneId, item.path, item.isDirectory) {
         onDispose {
@@ -1551,19 +1580,55 @@ private fun FileGridCardItem(
                 }
             }
 
-            Text(
-                text = item.name,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-
-            Text(
-                text = item.formattedSize(),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = item.name,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = item.formattedSize(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Box {
+                    IconButton(
+                        onClick = { showGridMenu = true },
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.MoreVert,
+                            contentDescription = stringResource(R.string.cd_item_actions, item.name),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = showGridMenu,
+                        onDismissRequest = { showGridMenu = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.action_copy_to_pane, paneId.opposite().title)) },
+                            enabled = !isBusy,
+                            leadingIcon = { Icon(Icons.Default.ContentCopy, contentDescription = null) },
+                            onClick = { showGridMenu = false; onCopyToOpposite() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.action_move_to_pane, paneId.opposite().title)) },
+                            enabled = !isBusy,
+                            leadingIcon = { Icon(Icons.AutoMirrored.Filled.DriveFileMove, contentDescription = null) },
+                            onClick = { showGridMenu = false; onMoveToOpposite() }
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -1591,7 +1656,7 @@ private fun RestrictedFolderState(
         )
         Spacer(modifier = Modifier.height(10.dp))
         Text(
-            text = if (isAndroidRestricted) "Folder blocked by Android" else "Cannot read folder",
+            text = if (isAndroidRestricted) stringResource(R.string.restricted_title) else stringResource(R.string.unreadable_title),
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.SemiBold
         )
@@ -1613,14 +1678,14 @@ private fun RestrictedFolderState(
                     modifier = Modifier.size(16.dp)
                 )
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("Back")
+                Text(stringResource(R.string.action_back))
             }
             if (isAndroidRestricted) {
                 FilledTonalButton(
                     onClick = onGrantSafReadOnly,
                     modifier = Modifier.testTag("restricted_saf_button")
                 ) {
-                    Text("Open via SAF")
+                    Text(stringResource(R.string.action_open_via_saf))
                 }
             }
         }
@@ -1665,13 +1730,13 @@ private fun EmptyPaneState(
         }
         Spacer(modifier = Modifier.height(10.dp))
         Text(
-            text = "No files in this folder",
+            text = stringResource(R.string.empty_folder_title),
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.SemiBold
         )
         Spacer(modifier = Modifier.height(4.dp))
         Text(
-            text = "Drop files here from the other pane, or add real photos, videos, and files from your phone.",
+            text = stringResource(R.string.empty_folder_subtitle),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )

@@ -56,12 +56,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import com.zaswix.dualfiles.R
 import com.zaswix.dualfiles.model.FileItem
 import com.zaswix.dualfiles.model.MediaGallerySession
 import java.io.File
@@ -145,7 +149,7 @@ fun MediaGalleryViewerOverlay(
                     IconButton(onClick = onClose) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Close gallery",
+                            contentDescription = stringResource(R.string.cd_close_gallery),
                             tint = Color.White
                         )
                     }
@@ -171,7 +175,7 @@ fun MediaGalleryViewerOverlay(
                     ) {
                         Icon(
                             imageVector = Icons.Default.Info,
-                            contentDescription = "File details",
+                            contentDescription = stringResource(R.string.cd_file_details),
                             tint = Color.White
                         )
                     }
@@ -186,7 +190,7 @@ fun MediaGalleryViewerOverlay(
                     ) {
                         Icon(
                             imageVector = Icons.Default.DeleteOutline,
-                            contentDescription = "Delete media",
+                            contentDescription = stringResource(R.string.cd_delete_media),
                             tint = Color(0xFFFF8A75)
                         )
                     }
@@ -224,13 +228,13 @@ fun MediaGalleryViewerOverlay(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = if (currentItem.isVideo) "Built-in Video Player" else "Pinch or Double-Tap to Zoom",
+                            text = if (currentItem.isVideo) stringResource(R.string.gallery_video_hint) else stringResource(R.string.gallery_photo_hint),
                             style = MaterialTheme.typography.labelMedium,
                             color = Color.White.copy(alpha = 0.85f),
                             fontWeight = FontWeight.Medium
                         )
                         Text(
-                            text = "Swipe left/right to browse folder media",
+                            text = stringResource(R.string.gallery_swipe_hint),
                             style = MaterialTheme.typography.bodySmall,
                             color = Color.White.copy(alpha = 0.6f)
                         )
@@ -245,7 +249,7 @@ fun MediaGalleryViewerOverlay(
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Phone Gallery")
+                        Text(stringResource(R.string.action_phone_gallery))
                     }
                 }
             }
@@ -261,6 +265,7 @@ private fun ZoomablePhotoPage(
     var scale by remember(item.path) { mutableFloatStateOf(1f) }
     var offset by remember(item.path) { mutableStateOf(Offset.Zero) }
 
+    val context = LocalContext.current
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -290,8 +295,12 @@ private fun ZoomablePhotoPage(
             },
         contentAlignment = Alignment.Center
     ) {
+        // Downsample large photos to avoid out-of-memory errors on high-megapixel cameras.
         AsyncImage(
-            model = File(item.path),
+            model = ImageRequest.Builder(context)
+                .data(File(item.path))
+                .size(2048, 2048)
+                .build(),
             contentDescription = item.name,
             contentScale = ContentScale.Fit,
             modifier = Modifier
@@ -340,6 +349,12 @@ private fun VideoPlayerPage(
                         }
                     }
                 },
+                onRelease = { view ->
+                    runCatching {
+                        view.pause()
+                        view.stopPlayback()
+                    }
+                },
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(vertical = 72.dp)
@@ -370,14 +385,14 @@ private fun VideoPlayerPage(
                     fontWeight = FontWeight.SemiBold
                 )
                 Text(
-                    text = "Codec requires external video player",
+                    text = stringResource(R.string.video_external_hint),
                     style = MaterialTheme.typography.bodySmall,
                     color = Color.White.copy(alpha = 0.7f)
                 )
                 FilledTonalButton(onClick = onOpenExternal) {
                     Icon(Icons.Default.PlayArrow, contentDescription = null)
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Play in Phone Video Player")
+                    Text(stringResource(R.string.action_play_external_video))
                 }
             }
         }

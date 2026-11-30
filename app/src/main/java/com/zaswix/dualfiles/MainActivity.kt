@@ -16,6 +16,7 @@ import androidx.core.content.ContextCompat
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.res.stringResource
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -115,13 +116,9 @@ class MainActivity : ComponentActivity() {
                 if (!hasAccess && !promptDismissed) {
                     AlertDialog(
                         onDismissRequest = { promptDismissed = true },
-                        title = { Text("Allow access to all files") },
+                        title = { Text(stringResource(R.string.perm_all_files_title)) },
                         text = {
-                            Text(
-                                "To browse your phone storage and SD card, this file manager needs " +
-                                    "\"All files access\". Everything stays on your device: the app has no " +
-                                    "internet permission."
-                            )
+                            Text(stringResource(R.string.perm_all_files_body))
                         },
                         confirmButton = {
                             TextButton(onClick = {
@@ -136,10 +133,10 @@ class MainActivity : ComponentActivity() {
                                     )
                                 }
                                 promptDismissed = true
-                            }) { Text("Allow") }
+                            }) { Text(stringResource(R.string.action_allow)) }
                         },
                         dismissButton = {
-                            TextButton(onClick = { promptDismissed = true }) { Text("Not now") }
+                            TextButton(onClick = { promptDismissed = true }) { Text(stringResource(R.string.action_not_now)) }
                         }
                     )
                 }

@@ -64,6 +64,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -239,7 +240,7 @@ fun FileInspectorModalSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var editedText by remember(details.item.path) {
-        mutableStateOf(details.readableTextContent ?: "")
+        mutableStateOf(details.readableTextContent?.take(64 * 1024) ?: "")
     }
     var isEditing by remember(details.item.path) { mutableStateOf(false) }
 
@@ -1114,11 +1115,11 @@ fun ConflictResolutionDialog(
 
     AlertDialog(
         onDismissRequest = { onResolve(ConflictDecision(ConflictResolution.SKIP, applyToAll)) },
-        title = { Text("Destination already exists") },
+        title = { Text(stringResource(R.string.conflict_title)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "'${conflict.sourceName}' already exists at the destination.",
+                    text = stringResource(R.string.conflict_message, conflict.sourceName),
                     style = MaterialTheme.typography.bodyMedium
                 )
                 Row(
@@ -1134,7 +1135,7 @@ fun ConflictResolutionDialog(
                         onCheckedChange = { applyToAll = it }
                     )
                     Text(
-                        text = "Apply to all conflicts in this batch",
+                        text = stringResource(R.string.conflict_apply_all),
                         style = MaterialTheme.typography.bodyMedium
                     )
                 }
@@ -1145,17 +1146,17 @@ fun ConflictResolutionDialog(
                 TextButton(
                     onClick = { onResolve(ConflictDecision(ConflictResolution.SKIP, applyToAll)) }
                 ) {
-                    Text("Skip")
+                    Text(stringResource(R.string.action_skip))
                 }
                 FilledTonalButton(
                     onClick = { onResolve(ConflictDecision(ConflictResolution.KEEP_BOTH, applyToAll)) }
                 ) {
-                    Text("Keep both")
+                    Text(stringResource(R.string.action_keep_both))
                 }
                 Button(
                     onClick = { onResolve(ConflictDecision(ConflictResolution.REPLACE, applyToAll)) }
                 ) {
-                    Text("Replace")
+                    Text(stringResource(R.string.action_replace))
                 }
             }
         }
@@ -1169,7 +1170,7 @@ fun OperationDetailsDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Operation Details") },
+        title = { Text(stringResource(R.string.operation_details_title)) },
         text = {
             LazyColumn(
                 modifier = Modifier.heightIn(max = 320.dp),
@@ -1204,7 +1205,7 @@ fun OperationDetailsDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Close") }
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_close)) }
         }
     )
 }
