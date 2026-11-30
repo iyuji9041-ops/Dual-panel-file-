@@ -1,4 +1,4 @@
-package com.example.ui.components
+package com.zaswix.dualfiles.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
@@ -47,8 +47,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import com.example.model.PaneId
-import com.example.viewmodel.DragPayload
+import com.zaswix.dualfiles.model.PaneId
+import com.zaswix.dualfiles.viewmodel.DragPayload
 import kotlin.math.roundToInt
 
 data class FolderDropTarget(

@@ -8,12 +8,14 @@ plugins {
   alias(libs.plugins.google.services)
 }
 
+val appId = "com.zaswix.dualfiles"
+
 android {
-  namespace = "com.example"
+  namespace = appId
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
   defaultConfig {
-    applicationId = "com.aistudio.dualfiles.mtyqkx"
+    applicationId = appId
     minSdk = 24
     targetSdk = 36
     versionCode = 1

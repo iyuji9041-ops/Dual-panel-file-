@@ -1,4 +1,4 @@
-package com.example.model
+package com.zaswix.dualfiles.model
 
 import java.io.File
 import java.text.SimpleDateFormat

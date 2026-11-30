@@ -1,4 +1,4 @@
-package com.example
+package com.zaswix.dualfiles
 
 import org.junit.Assert.*
 import org.junit.Test

@@ -1,4 +1,4 @@
-package com.example.ui.components
+package com.zaswix.dualfiles.ui.components
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -70,18 +70,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
-import com.example.R
-import com.example.model.CategoryStorageStat
-import com.example.model.DropActionMode
-import com.example.model.FileDetailsInfo
-import com.example.model.FileItem
-import com.example.model.NewFileTemplate
-import com.example.model.PaneId
-import com.example.model.PendingDropRequest
-import com.example.model.TransferRecord
-import com.example.model.formatBytes
-import com.example.ui.theme.JetBrainsMono
-import com.example.ui.theme.MaterialPaletteStyle
+import com.zaswix.dualfiles.R
+import com.zaswix.dualfiles.model.CategoryStorageStat
+import com.zaswix.dualfiles.model.DropActionMode
+import com.zaswix.dualfiles.model.FileDetailsInfo
+import com.zaswix.dualfiles.model.FileItem
+import com.zaswix.dualfiles.model.NewFileTemplate
+import com.zaswix.dualfiles.model.PaneId
+import com.zaswix.dualfiles.model.PendingDropRequest
+import com.zaswix.dualfiles.model.TransferRecord
+import com.zaswix.dualfiles.model.formatBytes
+import com.zaswix.dualfiles.ui.theme.JetBrainsMono
+import com.zaswix.dualfiles.ui.theme.MaterialPaletteStyle
 
 /**
  * Frosted Matte "Copy or Move?" Dialog shown immediately when a user drops dragged file(s)

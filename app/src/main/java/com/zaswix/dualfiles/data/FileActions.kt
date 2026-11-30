@@ -1,4 +1,4 @@
-package com.example.data
+package com.zaswix.dualfiles.data
 
 import android.content.ClipData
 import android.content.Context

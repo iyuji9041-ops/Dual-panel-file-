@@ -1,4 +1,4 @@
-package com.example.ui.components
+package com.zaswix.dualfiles.ui.components
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -9,7 +9,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import com.example.model.PaneId
+import com.zaswix.dualfiles.model.PaneId
 
 /**
  * Pane-level "long-press, then move" drag.

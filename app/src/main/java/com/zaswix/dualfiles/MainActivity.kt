@@ -1,4 +1,4 @@
-package com.example
+package com.zaswix.dualfiles
 
 import android.Manifest
 import android.content.Intent
@@ -22,10 +22,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.example.data.StoragePermission
-import com.example.ui.DualFileManagerScreen
-import com.example.ui.theme.DualFilesTheme
-import com.example.viewmodel.DualFileViewModel
+import com.zaswix.dualfiles.data.StoragePermission
+import com.zaswix.dualfiles.ui.DualFileManagerScreen
+import com.zaswix.dualfiles.ui.theme.DualFilesTheme
+import com.zaswix.dualfiles.viewmodel.DualFileViewModel
 
 class MainActivity : ComponentActivity() {
 

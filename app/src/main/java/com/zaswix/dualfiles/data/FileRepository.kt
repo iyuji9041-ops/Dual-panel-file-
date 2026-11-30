@@ -1,4 +1,4 @@
-package com.example.data
+package com.zaswix.dualfiles.data
 
 import android.content.Context
 import android.content.Intent
@@ -10,15 +10,15 @@ import android.os.StatFs
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
-import com.example.model.BreadcrumbSegment
-import com.example.model.CategoryStorageStat
-import com.example.model.DropActionMode
-import com.example.model.FileCategory
-import com.example.model.FileDetailsInfo
-import com.example.model.FileItem
-import com.example.model.SortOption
-import com.example.model.StorageRoot
-import com.example.model.TransferRecord
+import com.zaswix.dualfiles.model.BreadcrumbSegment
+import com.zaswix.dualfiles.model.CategoryStorageStat
+import com.zaswix.dualfiles.model.DropActionMode
+import com.zaswix.dualfiles.model.FileCategory
+import com.zaswix.dualfiles.model.FileDetailsInfo
+import com.zaswix.dualfiles.model.FileItem
+import com.zaswix.dualfiles.model.SortOption
+import com.zaswix.dualfiles.model.StorageRoot
+import com.zaswix.dualfiles.model.TransferRecord
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.BufferedInputStream
@@ -720,7 +720,7 @@ class FileRepository(private val context: Context) {
                     return@runCatching FileDetailsInfo(
                         item = item.copy(sizeBytes = totalSize),
                         md5Checksum = "Directory (${item.childCount} direct items)",
-                        sha256Checksum = "Total recursive size: ${com.example.model.formatBytes(totalSize)}",
+                        sha256Checksum = "Total recursive size: ${com.zaswix.dualfiles.model.formatBytes(totalSize)}",
                         mimeType = "inode/directory",
                         readableTextContent = null,
                         isEditableText = false
@@ -745,7 +745,7 @@ class FileRepository(private val context: Context) {
                         ZipFile(file).use { zip ->
                             zip.entries().asSequence().take(40).map { entry ->
                                 if (entry.isDirectory) "📁 ${entry.name}"
-                                else "📄 ${entry.name} (${com.example.model.formatBytes(entry.size.coerceAtLeast(0L))})"
+                                else "📄 ${entry.name} (${com.zaswix.dualfiles.model.formatBytes(entry.size.coerceAtLeast(0L))})"
                             }.toList()
                         }
                     }.getOrDefault(emptyList())

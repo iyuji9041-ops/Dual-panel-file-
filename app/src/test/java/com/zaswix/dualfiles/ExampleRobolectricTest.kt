@@ -1,10 +1,10 @@
-package com.example
+package com.zaswix.dualfiles
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
-import com.example.data.FileRepository
-import com.example.model.DropActionMode
-import com.example.model.SortOption
+import com.zaswix.dualfiles.data.FileRepository
+import com.zaswix.dualfiles.model.DropActionMode
+import com.zaswix.dualfiles.model.SortOption
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

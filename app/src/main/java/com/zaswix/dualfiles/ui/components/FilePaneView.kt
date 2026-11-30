@@ -1,4 +1,4 @@
-package com.example.ui.components
+package com.zaswix.dualfiles.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -116,9 +116,9 @@ import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.TextSnippet
 import androidx.compose.material3.FilterChip
-import com.example.model.FileCategory
-import com.example.ui.theme.CategoryAudioTone
-import com.example.ui.theme.CategoryPdfTone
+import com.zaswix.dualfiles.model.FileCategory
+import com.zaswix.dualfiles.ui.theme.CategoryAudioTone
+import com.zaswix.dualfiles.ui.theme.CategoryPdfTone
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -132,26 +132,26 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import com.example.data.FavoritesStore
-import com.example.data.FileActions
+import com.zaswix.dualfiles.data.FavoritesStore
+import com.zaswix.dualfiles.data.FileActions
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import coil.compose.AsyncImage
-import com.example.model.DropActionMode
-import com.example.model.FileItem
-import com.example.model.PaneId
-import com.example.model.PaneState
-import com.example.model.SortOption
-import com.example.model.StorageRoot
-import com.example.model.ViewLayoutMode
-import com.example.model.formatBytes
-import com.example.ui.theme.CategoryArchiveTone
-import com.example.ui.theme.CategoryCodeTone
-import com.example.ui.theme.CategoryDataTone
-import com.example.ui.theme.CategoryDocumentTone
-import com.example.ui.theme.CategoryFolderTone
-import com.example.ui.theme.CategoryMediaTone
-import com.example.ui.theme.CategoryVideoTone
+import com.zaswix.dualfiles.model.DropActionMode
+import com.zaswix.dualfiles.model.FileItem
+import com.zaswix.dualfiles.model.PaneId
+import com.zaswix.dualfiles.model.PaneState
+import com.zaswix.dualfiles.model.SortOption
+import com.zaswix.dualfiles.model.StorageRoot
+import com.zaswix.dualfiles.model.ViewLayoutMode
+import com.zaswix.dualfiles.model.formatBytes
+import com.zaswix.dualfiles.ui.theme.CategoryArchiveTone
+import com.zaswix.dualfiles.ui.theme.CategoryCodeTone
+import com.zaswix.dualfiles.ui.theme.CategoryDataTone
+import com.zaswix.dualfiles.ui.theme.CategoryDocumentTone
+import com.zaswix.dualfiles.ui.theme.CategoryFolderTone
+import com.zaswix.dualfiles.ui.theme.CategoryMediaTone
+import com.zaswix.dualfiles.ui.theme.CategoryVideoTone
 import java.io.File
 
 fun fileCategoryIcon(category: FileCategory): ImageVector {

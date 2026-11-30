@@ -1,4 +1,4 @@
-package com.example.ui.components
+package com.zaswix.dualfiles.ui.components
 
 import android.net.Uri
 import android.widget.MediaController
@@ -62,8 +62,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import coil.compose.AsyncImage
-import com.example.model.FileItem
-import com.example.model.MediaGallerySession
+import com.zaswix.dualfiles.model.FileItem
+import com.zaswix.dualfiles.model.MediaGallerySession
 import java.io.File
 
 @OptIn(ExperimentalFoundationApi::class)

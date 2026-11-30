@@ -1,25 +1,25 @@
-package com.example.viewmodel
+package com.zaswix.dualfiles.viewmodel
 
 import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.data.FileRepository
-import com.example.model.CategoryStorageStat
-import com.example.model.DropActionMode
-import com.example.model.FileDetailsInfo
-import com.example.model.FileItem
-import com.example.model.MediaGallerySession
-import com.example.model.NewFileTemplate
-import com.example.model.PaneId
-import com.example.model.PaneState
-import com.example.model.PendingDropRequest
-import com.example.model.SortOption
-import com.example.model.SplitOrientation
-import com.example.model.StorageRoot
-import com.example.model.TransferRecord
-import com.example.model.ViewLayoutMode
-import com.example.ui.theme.MaterialPaletteStyle
+import com.zaswix.dualfiles.data.FileRepository
+import com.zaswix.dualfiles.model.CategoryStorageStat
+import com.zaswix.dualfiles.model.DropActionMode
+import com.zaswix.dualfiles.model.FileDetailsInfo
+import com.zaswix.dualfiles.model.FileItem
+import com.zaswix.dualfiles.model.MediaGallerySession
+import com.zaswix.dualfiles.model.NewFileTemplate
+import com.zaswix.dualfiles.model.PaneId
+import com.zaswix.dualfiles.model.PaneState
+import com.zaswix.dualfiles.model.PendingDropRequest
+import com.zaswix.dualfiles.model.SortOption
+import com.zaswix.dualfiles.model.SplitOrientation
+import com.zaswix.dualfiles.model.StorageRoot
+import com.zaswix.dualfiles.model.TransferRecord
+import com.zaswix.dualfiles.model.ViewLayoutMode
+import com.zaswix.dualfiles.ui.theme.MaterialPaletteStyle
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -63,8 +63,8 @@ class DualFileViewModel(application: Application) : AndroidViewModel(application
     val uiState: StateFlow<DualFileUiState> = _uiState.asStateFlow()
 
     // Recycle Bin contents (refreshed when the bin dialog opens or an item is restored/purged).
-    private val _trash = MutableStateFlow<List<com.example.data.TrashEntry>>(emptyList())
-    val trash: StateFlow<List<com.example.data.TrashEntry>> = _trash.asStateFlow()
+    private val _trash = MutableStateFlow<List<com.zaswix.dualfiles.data.TrashEntry>>(emptyList())
+    val trash: StateFlow<List<com.zaswix.dualfiles.data.TrashEntry>> = _trash.asStateFlow()
 
     init {
         initializeWorkspaces()
@@ -169,7 +169,7 @@ class DualFileViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun setCategoryFilter(paneId: PaneId, category: com.example.model.FileCategory?) {
+    fun setCategoryFilter(paneId: PaneId, category: com.zaswix.dualfiles.model.FileCategory?) {
         updatePaneState(paneId) { it.copy(categoryFilter = category) }
         refreshPane(paneId)
     }

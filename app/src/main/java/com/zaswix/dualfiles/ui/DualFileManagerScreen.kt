@@ -1,4 +1,4 @@
-package com.example.ui
+package com.zaswix.dualfiles.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -92,23 +92,23 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.model.FileItem
-import com.example.model.PaneId
-import com.example.model.SplitOrientation
-import com.example.ui.components.CompressZipDialog
-import com.example.ui.components.CreateFileFromTemplateDialog
-import com.example.ui.components.CreateFolderDialog
-import com.example.ui.components.DropCopyOrMovePromptDialog
-import com.example.ui.components.FileInspectorModalSheet
-import com.example.ui.components.FilePaneView
-import com.example.ui.components.FloatingDragPreviewOverlay
-import com.example.ui.components.MediaGalleryViewerOverlay
-import com.example.ui.components.RecycleBinDialog
-import com.example.ui.components.RenameItemDialog
-import com.example.ui.components.StorageInsightsModalSheet
-import com.example.ui.components.TransferHistoryModalSheet
-import com.example.ui.components.rememberDualPaneDragDropState
-import com.example.viewmodel.DualFileViewModel
+import com.zaswix.dualfiles.model.FileItem
+import com.zaswix.dualfiles.model.PaneId
+import com.zaswix.dualfiles.model.SplitOrientation
+import com.zaswix.dualfiles.ui.components.CompressZipDialog
+import com.zaswix.dualfiles.ui.components.CreateFileFromTemplateDialog
+import com.zaswix.dualfiles.ui.components.CreateFolderDialog
+import com.zaswix.dualfiles.ui.components.DropCopyOrMovePromptDialog
+import com.zaswix.dualfiles.ui.components.FileInspectorModalSheet
+import com.zaswix.dualfiles.ui.components.FilePaneView
+import com.zaswix.dualfiles.ui.components.FloatingDragPreviewOverlay
+import com.zaswix.dualfiles.ui.components.MediaGalleryViewerOverlay
+import com.zaswix.dualfiles.ui.components.RecycleBinDialog
+import com.zaswix.dualfiles.ui.components.RenameItemDialog
+import com.zaswix.dualfiles.ui.components.StorageInsightsModalSheet
+import com.zaswix.dualfiles.ui.components.TransferHistoryModalSheet
+import com.zaswix.dualfiles.ui.components.rememberDualPaneDragDropState
+import com.zaswix.dualfiles.viewmodel.DualFileViewModel
 import java.io.File
 
 @Composable
