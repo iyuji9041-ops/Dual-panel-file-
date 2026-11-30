@@ -1,9 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+    Expose only user-managed storage volumes for Share / Open with intents.
+    Internal app files and caches (files-path, cache-path) are intentionally omitted
+    because the app never needs to share its own private files.
+-->
 <paths>
-    <files-path name="internal_files" path="." />
-    <cache-path name="cache_files" path="." />
+    <!-- Primary shared external storage for Share / Open with -->
     <external-path name="external_storage" path="." />
-    <external-files-path name="external_app_files" path="." />
-    <!-- Lets FileProvider serve files from ANY volume (SD card, USB OTG) for Share / Open with -->
+    <!-- Other mounted volumes (SD card, USB OTG) for Share / Open with -->
     <root-path name="root" path="/" />
 </paths>

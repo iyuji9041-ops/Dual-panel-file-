@@ -136,7 +136,7 @@ import com.zaswix.dualfiles.data.FavoritesStore
 import com.zaswix.dualfiles.data.FileActions
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
-import coil.compose.AsyncImage
+import coil3.compose.AsyncImage
 import com.zaswix.dualfiles.model.DropActionMode
 import com.zaswix.dualfiles.model.FileItem
 import com.zaswix.dualfiles.model.PaneId
