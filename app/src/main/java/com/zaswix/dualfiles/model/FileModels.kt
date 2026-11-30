@@ -189,6 +189,56 @@ data class DeleteResult(
     val failedItems: List<String>
 )
 
+enum class ConflictResolution {
+    KEEP_BOTH,
+    REPLACE,
+    SKIP
+}
+
+data class ConflictDecision(
+    val resolution: ConflictResolution,
+    val applyToAll: Boolean = false
+)
+
+data class ConflictPrompt(
+    val id: String,
+    val sourceName: String,
+    val destinationPath: String,
+    val isDirectory: Boolean
+)
+
+enum class OperationKind {
+    COPY,
+    MOVE,
+    COMPRESS,
+    EXTRACT
+}
+
+data class OperationProgress(
+    val operationId: String,
+    val kind: OperationKind,
+    val title: String,
+    val currentFileName: String,
+    val bytesDone: Long,
+    val totalBytes: Long,
+    val filesDone: Int,
+    val totalFiles: Int,
+    val speedBytesPerSec: Long,
+    val etaSeconds: Long?
+) {
+    val fraction: Float
+        get() = if (totalBytes > 0L) (bytesDone.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+        else if (totalFiles > 0) (filesDone.toFloat() / totalFiles.toFloat()).coerceIn(0f, 1f)
+        else 0f
+}
+
+data class OperationSummaryResult(
+    val message: String,
+    val undoRecord: TransferRecord? = null,
+    val details: List<ItemTransferResult> = emptyList(),
+    val wasCancelled: Boolean = false
+)
+
 data class FileDetailsInfo(
     val item: FileItem,
     val md5Checksum: String,

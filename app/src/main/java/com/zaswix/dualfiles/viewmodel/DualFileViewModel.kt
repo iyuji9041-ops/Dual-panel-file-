@@ -5,12 +5,17 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.zaswix.dualfiles.data.FileRepository
+import com.zaswix.dualfiles.data.OperationManager
 import com.zaswix.dualfiles.model.CategoryStorageStat
+import com.zaswix.dualfiles.model.ConflictDecision
+import com.zaswix.dualfiles.model.ConflictPrompt
 import com.zaswix.dualfiles.model.DropActionMode
 import com.zaswix.dualfiles.model.FileDetailsInfo
 import com.zaswix.dualfiles.model.FileItem
+import com.zaswix.dualfiles.model.ItemTransferResult
 import com.zaswix.dualfiles.model.MediaGallerySession
 import com.zaswix.dualfiles.model.NewFileTemplate
+import com.zaswix.dualfiles.model.OperationProgress
 import com.zaswix.dualfiles.model.PaneId
 import com.zaswix.dualfiles.model.PaneState
 import com.zaswix.dualfiles.model.PendingDropRequest
@@ -49,6 +54,11 @@ data class DualFileUiState(
     val storageStats: List<CategoryStorageStat> = emptyList(),
     val isStorageSheetVisible: Boolean = false,
     val isTransferLogVisible: Boolean = false,
+    val activeOperations: List<OperationProgress> = emptyList(),
+    val busyPaths: Set<String> = emptySet(),
+    val activeConflict: ConflictPrompt? = null,
+    val lastOperationDetails: List<ItemTransferResult> = emptyList(),
+    val isOperationDetailsVisible: Boolean = false,
     val paletteStyle: MaterialPaletteStyle = MaterialPaletteStyle.FROSTED_AMOLED,
     val darkThemeOverride: Boolean? = true // Default to Frosted Matte AMOLED Dark
 ) {
@@ -58,6 +68,7 @@ data class DualFileUiState(
 class DualFileViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repository = FileRepository(application.applicationContext)
+    private val operationManager = OperationManager.getInstance(application.applicationContext)
 
     private val _uiState = MutableStateFlow(DualFileUiState())
     val uiState: StateFlow<DualFileUiState> = _uiState.asStateFlow()
@@ -68,9 +79,50 @@ class DualFileViewModel(application: Application) : AndroidViewModel(application
 
     init {
         initializeWorkspaces()
-        // Housekeeping: anything older than 30 days in the bin is removed for good.
-        viewModelScope.launch { repository.purgeOldTrash(30) }
+        observeOperationEngine()
+        // Housekeeping: clean up leftover .part artifacts from any interrupted run & expired trash.
+        viewModelScope.launch {
+            val interrupted = operationManager.recoverInterruptedOperations()
+            if (interrupted.isNotEmpty()) {
+                postMessage(
+                    "Cleaned up ${interrupted.size} interrupted operation(s) from previous session"
+                )
+            }
+            repository.purgeOldTrash(30)
+        }
         startLiveStorageTicker()
+    }
+
+    private fun observeOperationEngine() {
+        viewModelScope.launch {
+            operationManager.activeOperations.collect { ops ->
+                _uiState.update { it.copy(activeOperations = ops) }
+            }
+        }
+        viewModelScope.launch {
+            operationManager.busyPaths.collect { paths ->
+                _uiState.update { it.copy(busyPaths = paths) }
+            }
+        }
+        viewModelScope.launch {
+            operationManager.activeConflict.collect { conflict ->
+                _uiState.update { it.copy(activeConflict = conflict) }
+            }
+        }
+        viewModelScope.launch {
+            operationManager.operationEvents.collect { summary ->
+                val undo = summary.undoRecord
+                _uiState.update { state ->
+                    state.copy(
+                        transferHistory = if (undo != null) listOf(undo) + state.transferHistory else state.transferHistory,
+                        latestUndoRecord = undo,
+                        lastOperationDetails = summary.details,
+                        statusMessage = summary.message
+                    )
+                }
+                refreshBothPanes()
+            }
+        }
     }
 
     /**
@@ -434,29 +486,27 @@ class DualFileViewModel(application: Application) : AndroidViewModel(application
         actionMode: DropActionMode,
         sourcePaneToClear: PaneId
     ) {
-        viewModelScope.launch {
-            val result = repository.transferItems(
-                sourcePaths = sourcePaths,
-                targetDirPath = targetDirPath,
-                actionMode = actionMode
-            )
-            result.onSuccess { batch ->
-                val record = batch.record
-                if (record != null) {
-                    clearSelection(sourcePaneToClear)
-                }
-                _uiState.update { state ->
-                    state.copy(
-                        transferHistory = if (record != null) listOf(record) + state.transferHistory else state.transferHistory,
-                        latestUndoRecord = record ?: state.latestUndoRecord,
-                        statusMessage = batch.summaryMessage
-                    )
-                }
-                refreshBothPanes()
-            }.onFailure { error ->
-                postMessage(error.message ?: "Transfer could not be completed.")
+        operationManager.submitTransfer(
+            sourcePaths = sourcePaths,
+            targetDirPath = targetDirPath,
+            actionMode = actionMode
+        ) { summary ->
+            if (summary.undoRecord != null) {
+                clearSelection(sourcePaneToClear)
             }
         }
+    }
+
+    fun cancelOperation(operationId: String) {
+        operationManager.cancelOperation(operationId)
+    }
+
+    fun resolveConflict(decision: ConflictDecision) {
+        operationManager.resolveConflict(decision)
+    }
+
+    fun setOperationDetailsVisible(visible: Boolean) {
+        _uiState.update { it.copy(isOperationDetailsVisible = visible) }
     }
 
     fun undoLatestTransfer() {
@@ -570,32 +620,23 @@ class DualFileViewModel(application: Application) : AndroidViewModel(application
         } else {
             _uiState.value.pane(paneId).currentPath
         }
-        viewModelScope.launch {
-            repository.compressToZip(paths, destDir, archiveName).onSuccess { compressResult ->
-                val zipItem = compressResult.archive
-                clearSelection(paneId)
-                refreshBothPanes()
-                val skippedSuffix = if (compressResult.skippedItems.isNotEmpty()) {
-                    " (${compressResult.skippedItems.size} skipped)"
-                } else ""
-                postMessage("Created archive '${zipItem.name}' (${zipItem.formattedSize()})$skippedSuffix")
-            }.onFailure { err ->
-                postMessage(err.message ?: "ZIP compression failed.")
-            }
+        operationManager.submitCompress(
+            sourcePaths = paths,
+            destinationDirPath = destDir,
+            archiveName = archiveName
+        ) {
+            clearSelection(paneId)
         }
     }
 
     fun extractZip(paneId: PaneId, zipItem: FileItem, extractToOppositePane: Boolean) {
         val targetPane = if (extractToOppositePane) paneId.opposite() else paneId
         val destDir = _uiState.value.pane(targetPane).currentPath
-        viewModelScope.launch {
-            repository.extractZipArchive(zipItem.path, destDir).onSuccess { extractedFolder ->
-                refreshBothPanes()
-                postMessage("Extracted to '${extractedFolder.name}' in ${targetPane.title}")
-            }.onFailure { err ->
-                postMessage(err.message ?: "Failed to extract ZIP archive.")
-            }
-        }
+        operationManager.submitExtract(
+            zipPath = zipItem.path,
+            targetDirPath = destDir,
+            targetLabel = targetPane.title
+        )
     }
 
     fun importFilesFromSaf(paneId: PaneId, uris: List<Uri>) {
@@ -712,7 +753,13 @@ class DualFileViewModel(application: Application) : AndroidViewModel(application
     }
 
     private fun postMessage(msg: String) {
-        _uiState.update { it.copy(statusMessage = msg, latestUndoRecord = null) }
+        _uiState.update {
+            it.copy(
+                statusMessage = msg,
+                latestUndoRecord = null,
+                lastOperationDetails = emptyList()
+            )
+        }
     }
 
     private fun updatePaneState(paneId: PaneId, transform: (PaneState) -> PaneState) {

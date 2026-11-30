@@ -66,12 +66,14 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -92,10 +94,13 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.zaswix.dualfiles.data.OperationManager
 import com.zaswix.dualfiles.model.FileItem
+import com.zaswix.dualfiles.model.ItemTransferStatus
 import com.zaswix.dualfiles.model.PaneId
 import com.zaswix.dualfiles.model.SplitOrientation
 import com.zaswix.dualfiles.ui.components.CompressZipDialog
+import com.zaswix.dualfiles.ui.components.ConflictResolutionDialog
 import com.zaswix.dualfiles.ui.components.CreateFileFromTemplateDialog
 import com.zaswix.dualfiles.ui.components.CreateFolderDialog
 import com.zaswix.dualfiles.ui.components.DropCopyOrMovePromptDialog
@@ -103,6 +108,8 @@ import com.zaswix.dualfiles.ui.components.FileInspectorModalSheet
 import com.zaswix.dualfiles.ui.components.FilePaneView
 import com.zaswix.dualfiles.ui.components.FloatingDragPreviewOverlay
 import com.zaswix.dualfiles.ui.components.MediaGalleryViewerOverlay
+import com.zaswix.dualfiles.ui.components.OperationDetailsDialog
+import com.zaswix.dualfiles.ui.components.OperationProgressCard
 import com.zaswix.dualfiles.ui.components.RecycleBinDialog
 import com.zaswix.dualfiles.ui.components.RenameItemDialog
 import com.zaswix.dualfiles.ui.components.StorageInsightsModalSheet
@@ -157,19 +164,21 @@ fun DualFileManagerScreen(
         }
     }
 
-    // Status snackbar with Undo button
-    LaunchedEffect(uiState.statusMessage, uiState.latestUndoRecord) {
+    // Status snackbar with Undo & Details actions
+    val hasOperationDetails = uiState.lastOperationDetails.any { it.status != ItemTransferStatus.DONE }
+    LaunchedEffect(uiState.statusMessage, uiState.latestUndoRecord, hasOperationDetails) {
         val msg = uiState.statusMessage ?: return@LaunchedEffect
         val hasUndo = uiState.latestUndoRecord != null
+        val duration = if (hasOperationDetails || hasUndo) SnackbarDuration.Long else SnackbarDuration.Short
         val result = snackbarHostState.showSnackbar(
             message = msg,
-            actionLabel = if (hasUndo) "Undo" else null,
-            duration = SnackbarDuration.Short
+            actionLabel = if (hasUndo) "Undo" else if (hasOperationDetails) "Details" else null,
+            duration = duration
         )
-        if (result == SnackbarResult.ActionPerformed && hasUndo) {
-            viewModel.undoLatestTransfer()
-        } else {
-            viewModel.clearStatusMessage()
+        when {
+            result == SnackbarResult.ActionPerformed && hasUndo -> viewModel.undoLatestTransfer()
+            result == SnackbarResult.ActionPerformed && hasOperationDetails -> viewModel.setOperationDetailsVisible(true)
+            else -> viewModel.clearStatusMessage()
         }
     }
 
@@ -199,7 +208,31 @@ fun DualFileManagerScreen(
                     modifier = Modifier.windowInsetsPadding(
                         WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)
                     )
-                )
+                ) { data ->
+                    val hasUndo = uiState.latestUndoRecord != null
+                    Snackbar(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        action = {
+                            Row {
+                                if (hasOperationDetails) {
+                                    TextButton(onClick = {
+                                        viewModel.setOperationDetailsVisible(true)
+                                        data.dismiss()
+                                    }) {
+                                        Text("Details", color = MaterialTheme.colorScheme.inversePrimary)
+                                    }
+                                }
+                                if (hasUndo) {
+                                    TextButton(onClick = { data.performAction() }) {
+                                        Text("Undo", color = MaterialTheme.colorScheme.inversePrimary)
+                                    }
+                                }
+                            }
+                        }
+                    ) {
+                        Text(data.visuals.message)
+                    }
+                }
             },
             topBar = {
                 // MP Manager style: ONE slim bar. Shows the ACTIVE pane's folder + item count.
@@ -227,22 +260,33 @@ fun DualFileManagerScreen(
                 )
             },
             bottomBar = {
-                // MP Manager style bottom bar: acts on the ACTIVE pane. Replaces the big
-                // "transfer bridge" that used to sit between the panes and waste screen space.
-                DualBottomActionBar(
-                    activeHasSelection = activePaneState.selectedPaths.isNotEmpty(),
-                    activePaneTitle = uiState.activePane.title,
-                    onUp = { viewModel.navigateUp(uiState.activePane) },
-                    onTransfer = { viewModel.requestBridgeTransferPrompt(uiState.activePane) },
-                    onNewFolder = { createFolderTargetPane = uiState.activePane },
-                    onNewFile = { createFileTargetPane = uiState.activePane },
-                    onImportFiles = {
-                        safImportTargetPane = uiState.activePane
-                        safDocumentLauncher.launch(arrayOf("*/*"))
-                    },
-                    onMirror = viewModel::mirrorActivePaneToOpposite,
-                    onSwap = viewModel::swapPanes
-                )
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    uiState.activeOperations.firstOrNull()?.let { primaryOp ->
+                        OperationProgressCard(
+                            progress = primaryOp,
+                            queuedCount = (uiState.activeOperations.size - 1).coerceAtLeast(0),
+                            onCancel = { viewModel.cancelOperation(primaryOp.operationId) },
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                    // MP Manager style bottom bar: acts on the ACTIVE pane.
+                    val transferBusy = OperationManager.pathsOverlap(activePaneState.selectedPaths, uiState.busyPaths)
+                    DualBottomActionBar(
+                        activeHasSelection = activePaneState.selectedPaths.isNotEmpty(),
+                        transferEnabled = !transferBusy,
+                        activePaneTitle = uiState.activePane.title,
+                        onUp = { viewModel.navigateUp(uiState.activePane) },
+                        onTransfer = { viewModel.requestBridgeTransferPrompt(uiState.activePane) },
+                        onNewFolder = { createFolderTargetPane = uiState.activePane },
+                        onNewFile = { createFileTargetPane = uiState.activePane },
+                        onImportFiles = {
+                            safImportTargetPane = uiState.activePane
+                            safDocumentLauncher.launch(arrayOf("*/*"))
+                        },
+                        onMirror = viewModel::mirrorActivePaneToOpposite,
+                        onSwap = viewModel::swapPanes
+                    )
+                }
             },
             containerColor = Color.Transparent
         ) { innerPadding ->
@@ -272,6 +316,7 @@ fun DualFileManagerScreen(
                                 isActive = uiState.activePane == PaneId.LEFT,
                                 storageRoots = uiState.storageRoots,
                                 dragDropState = dragDropState,
+                                busyPaths = uiState.busyPaths,
                                 onFocusPane = { viewModel.setActivePane(PaneId.LEFT) },
                                 onNavigateToDir = { viewModel.navigateToDirectory(PaneId.LEFT, it) },
                                 onNavigateUp = { viewModel.navigateUp(PaneId.LEFT) },
@@ -348,6 +393,7 @@ fun DualFileManagerScreen(
                                 isActive = uiState.activePane == PaneId.RIGHT,
                                 storageRoots = uiState.storageRoots,
                                 dragDropState = dragDropState,
+                                busyPaths = uiState.busyPaths,
                                 onFocusPane = { viewModel.setActivePane(PaneId.RIGHT) },
                                 onNavigateToDir = { viewModel.navigateToDirectory(PaneId.RIGHT, it) },
                                 onNavigateUp = { viewModel.navigateUp(PaneId.RIGHT) },
@@ -409,6 +455,7 @@ fun DualFileManagerScreen(
                                 isActive = uiState.activePane == PaneId.LEFT,
                                 storageRoots = uiState.storageRoots,
                                 dragDropState = dragDropState,
+                                busyPaths = uiState.busyPaths,
                                 onFocusPane = { viewModel.setActivePane(PaneId.LEFT) },
                                 onNavigateToDir = { viewModel.navigateToDirectory(PaneId.LEFT, it) },
                                 onNavigateUp = { viewModel.navigateUp(PaneId.LEFT) },
@@ -476,6 +523,7 @@ fun DualFileManagerScreen(
                                 isActive = uiState.activePane == PaneId.RIGHT,
                                 storageRoots = uiState.storageRoots,
                                 dragDropState = dragDropState,
+                                busyPaths = uiState.busyPaths,
                                 onFocusPane = { viewModel.setActivePane(PaneId.RIGHT) },
                                 onNavigateToDir = { viewModel.navigateToDirectory(PaneId.RIGHT, it) },
                                 onNavigateUp = { viewModel.navigateUp(PaneId.RIGHT) },
@@ -558,6 +606,21 @@ fun DualFileManagerScreen(
                 }
             )
         }
+    }
+
+    // Destination conflict dialog (Keep both / Replace / Skip / Apply to all)
+    uiState.activeConflict?.let { conflict ->
+        ConflictResolutionDialog(
+            conflict = conflict,
+            onResolve = viewModel::resolveConflict
+        )
+    }
+
+    if (uiState.isOperationDetailsVisible && uiState.lastOperationDetails.isNotEmpty()) {
+        OperationDetailsDialog(
+            details = uiState.lastOperationDetails,
+            onDismiss = { viewModel.setOperationDetailsVisible(false) }
+        )
     }
 
     // Prompt "Copy or Move?" Dialog right when the user drops dragged file(s)
@@ -813,6 +876,7 @@ private fun DualFilesTopControlBar(
 @Composable
 private fun DualBottomActionBar(
     activeHasSelection: Boolean,
+    transferEnabled: Boolean,
     activePaneTitle: String,
     onUp: () -> Unit,
     onTransfer: () -> Unit,
@@ -845,7 +909,8 @@ private fun DualBottomActionBar(
                 icon = Icons.AutoMirrored.Filled.DriveFileMove,
                 description = "Copy or move to the other pane",
                 tag = "bottom_transfer",
-                tint = if (activeHasSelection) MaterialTheme.colorScheme.primary
+                enabled = transferEnabled,
+                tint = if (activeHasSelection && transferEnabled) MaterialTheme.colorScheme.primary
                 else MaterialTheme.colorScheme.onSurfaceVariant,
                 onClick = onTransfer
             )
@@ -886,11 +951,12 @@ private fun RowScope.BottomBarIcon(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     description: String,
     tag: String,
+    enabled: Boolean = true,
     tint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     onClick: () -> Unit
 ) {
     Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
-        IconButton(onClick = onClick, modifier = Modifier.testTag(tag)) {
+        IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.testTag(tag)) {
             Icon(imageVector = icon, contentDescription = description, tint = tint)
         }
     }

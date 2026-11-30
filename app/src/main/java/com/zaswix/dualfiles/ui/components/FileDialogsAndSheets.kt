@@ -72,10 +72,16 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.zaswix.dualfiles.R
 import com.zaswix.dualfiles.model.CategoryStorageStat
+import com.zaswix.dualfiles.model.ConflictDecision
+import com.zaswix.dualfiles.model.ConflictPrompt
+import com.zaswix.dualfiles.model.ConflictResolution
 import com.zaswix.dualfiles.model.DropActionMode
 import com.zaswix.dualfiles.model.FileDetailsInfo
 import com.zaswix.dualfiles.model.FileItem
+import com.zaswix.dualfiles.model.ItemTransferResult
+import com.zaswix.dualfiles.model.ItemTransferStatus
 import com.zaswix.dualfiles.model.NewFileTemplate
+import com.zaswix.dualfiles.model.OperationProgress
 import com.zaswix.dualfiles.model.PaneId
 import com.zaswix.dualfiles.model.PendingDropRequest
 import com.zaswix.dualfiles.model.TransferRecord
@@ -996,6 +1002,209 @@ fun CompressZipDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
+@Composable
+fun OperationProgressCard(
+    progress: OperationProgress,
+    queuedCount: Int,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val pct = (progress.fraction * 100).toInt().coerceIn(0, 100)
+    val speedLabel = if (progress.speedBytesPerSec > 0L) {
+        "${formatBytes(progress.speedBytesPerSec)}/s"
+    } else "Calculating…"
+    val etaLabel = progress.etaSeconds?.let { secs ->
+        when {
+            secs < 60 -> "${secs}s left"
+            secs < 3600 -> "${secs / 60}m ${secs % 60}s left"
+            else -> "${secs / 3600}h ${(secs % 3600) / 60}m left"
+        }
+    } ?: ""
+
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = RoundedCornerShape(16.dp),
+        tonalElevation = 4.dp,
+        modifier = modifier
+            .fillMaxWidth()
+            .border(
+                width = 1.dp,
+                color = MaterialTheme.colorScheme.outlineVariant,
+                shape = RoundedCornerShape(16.dp)
+            )
+            .testTag("operation_progress_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    val queueText = if (queuedCount > 0) " (+$queuedCount queued)" else ""
+                    Text(
+                        text = "${progress.title}$queueText",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (progress.currentFileName.isNotBlank()) {
+                        Text(
+                            text = progress.currentFileName,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                TextButton(
+                    onClick = onCancel,
+                    modifier = Modifier.testTag("cancel_operation_button")
+                ) {
+                    Text("Cancel", color = MaterialTheme.colorScheme.error)
+                }
+            }
+
+            if (progress.totalBytes > 0L) {
+                LinearProgressIndicator(
+                    progress = { progress.fraction },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            } else {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "$pct% • $speedLabel",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = listOfNotNull(
+                        if (progress.totalFiles > 0) "${progress.filesDone}/${progress.totalFiles} files" else null,
+                        etaLabel.takeIf { it.isNotBlank() }
+                    ).joinToString(" • "),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun ConflictResolutionDialog(
+    conflict: ConflictPrompt,
+    onResolve: (ConflictDecision) -> Unit
+) {
+    var applyToAll by remember(conflict.id) { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = { onResolve(ConflictDecision(ConflictResolution.SKIP, applyToAll)) },
+        title = { Text("Destination already exists") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "'${conflict.sourceName}' already exists at the destination.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { applyToAll = !applyToAll }
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Checkbox(
+                        checked = applyToAll,
+                        onCheckedChange = { applyToAll = it }
+                    )
+                    Text(
+                        text = "Apply to all conflicts in this batch",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                TextButton(
+                    onClick = { onResolve(ConflictDecision(ConflictResolution.SKIP, applyToAll)) }
+                ) {
+                    Text("Skip")
+                }
+                FilledTonalButton(
+                    onClick = { onResolve(ConflictDecision(ConflictResolution.KEEP_BOTH, applyToAll)) }
+                ) {
+                    Text("Keep both")
+                }
+                Button(
+                    onClick = { onResolve(ConflictDecision(ConflictResolution.REPLACE, applyToAll)) }
+                ) {
+                    Text("Replace")
+                }
+            }
+        }
+    )
+}
+
+@Composable
+fun OperationDetailsDialog(
+    details: List<ItemTransferResult>,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Operation Details") },
+        text = {
+            LazyColumn(
+                modifier = Modifier.heightIn(max = 320.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                items(details) { entry ->
+                    val statusLabel = when (entry.status) {
+                        ItemTransferStatus.DONE -> "Done"
+                        ItemTransferStatus.SKIPPED -> "Skipped"
+                        ItemTransferStatus.FAILED -> "Failed"
+                    }
+                    val statusColor = when (entry.status) {
+                        ItemTransferStatus.DONE -> MaterialTheme.colorScheme.primary
+                        ItemTransferStatus.SKIPPED -> MaterialTheme.colorScheme.tertiary
+                        ItemTransferStatus.FAILED -> MaterialTheme.colorScheme.error
+                    }
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = "${entry.itemName} — $statusLabel",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = statusColor
+                        )
+                        if (!entry.reason.isNullOrBlank()) {
+                            Text(
+                                text = entry.reason,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Close") }
         }
     )
 }

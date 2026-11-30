@@ -134,6 +134,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import com.zaswix.dualfiles.data.FavoritesStore
 import com.zaswix.dualfiles.data.FileActions
+import com.zaswix.dualfiles.data.OperationManager
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import coil3.compose.AsyncImage
@@ -195,6 +196,7 @@ fun FilePaneView(
     isActive: Boolean,
     storageRoots: List<StorageRoot>,
     dragDropState: DualPaneDragDropState,
+    busyPaths: Set<String> = emptySet(),
     onFocusPane: () -> Unit,
     onNavigateToDir: (String) -> Unit,
     onNavigateUp: () -> Unit,
@@ -666,6 +668,7 @@ fun FilePaneView(
                             )
                         }
 
+                        val selectionBusy = OperationManager.pathsOverlap(paneState.selectedPaths, busyPaths)
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(2.dp)
@@ -682,6 +685,7 @@ fun FilePaneView(
                             }
                             IconButton(
                                 onClick = { onTransferSelectedToOpposite(DropActionMode.MOVE) },
+                                enabled = !selectionBusy,
                                 modifier = Modifier
                                     .size(32.dp)
                                     .testTag("batch_move_${paneId.name.lowercase()}")
@@ -694,6 +698,7 @@ fun FilePaneView(
                             }
                             IconButton(
                                 onClick = { onTransferSelectedToOpposite(DropActionMode.COPY) },
+                                enabled = !selectionBusy,
                                 modifier = Modifier
                                     .size(32.dp)
                                     .testTag("batch_copy_${paneId.name.lowercase()}")
@@ -706,6 +711,7 @@ fun FilePaneView(
                             }
                             IconButton(
                                 onClick = { onRequestCompressItems(paneState.selectedPaths.toList()) },
+                                enabled = !selectionBusy,
                                 modifier = Modifier
                                     .size(32.dp)
                                     .testTag("batch_zip_${paneId.name.lowercase()}")
@@ -730,6 +736,7 @@ fun FilePaneView(
                             }
                             IconButton(
                                 onClick = { onRequestDeleteItems(paneState.selectedPaths) },
+                                enabled = !selectionBusy,
                                 modifier = Modifier
                                     .size(32.dp)
                                     .testTag("batch_delete_${paneId.name.lowercase()}")
@@ -868,6 +875,7 @@ fun FilePaneView(
                                 paneId = paneId,
                                 item = item,
                                 isSelected = isSelected,
+                                isBusy = OperationManager.pathsOverlap(setOf(item.path), busyPaths),
                                 isHoveredAsDropFolder = isHoveredFolder,
                                 dragDropState = dragDropState,
                                 onTapItem = {
@@ -976,6 +984,7 @@ private fun FileListRowItem(
     paneId: PaneId,
     item: FileItem,
     isSelected: Boolean,
+    isBusy: Boolean,
     isHoveredAsDropFolder: Boolean,
     dragDropState: DualPaneDragDropState,
     onTapItem: () -> Unit,
@@ -1203,6 +1212,7 @@ private fun FileListRowItem(
                     HorizontalDivider()
                     DropdownMenuItem(
                         text = { Text("Move to ${paneId.opposite().title}") },
+                        enabled = !isBusy,
                         leadingIcon = {
                             Icon(Icons.AutoMirrored.Filled.DriveFileMove, contentDescription = null)
                         },
@@ -1213,6 +1223,7 @@ private fun FileListRowItem(
                     )
                     DropdownMenuItem(
                         text = { Text("Copy to ${paneId.opposite().title}") },
+                        enabled = !isBusy,
                         leadingIcon = {
                             Icon(Icons.Default.ContentCopy, contentDescription = null)
                         },
@@ -1234,6 +1245,7 @@ private fun FileListRowItem(
                     )
                     DropdownMenuItem(
                         text = { Text("Rename") },
+                        enabled = !isBusy,
                         leadingIcon = {
                             Icon(Icons.Default.DriveFileRenameOutline, contentDescription = null)
                         },
@@ -1244,6 +1256,7 @@ private fun FileListRowItem(
                     )
                     DropdownMenuItem(
                         text = { Text("Compress to ZIP") },
+                        enabled = !isBusy,
                         leadingIcon = {
                             Icon(Icons.Default.Archive, contentDescription = null)
                         },
@@ -1255,6 +1268,7 @@ private fun FileListRowItem(
                     if (item.extension.equals("zip", ignoreCase = true)) {
                         DropdownMenuItem(
                             text = { Text("Extract ZIP Here") },
+                            enabled = !isBusy,
                             leadingIcon = {
                                 Icon(Icons.Default.Unarchive, contentDescription = null)
                             },
@@ -1265,6 +1279,7 @@ private fun FileListRowItem(
                         )
                         DropdownMenuItem(
                             text = { Text("Extract ZIP to ${paneId.opposite().title}") },
+                            enabled = !isBusy,
                             leadingIcon = {
                                 Icon(Icons.Default.Unarchive, contentDescription = null)
                             },
@@ -1282,6 +1297,7 @@ private fun FileListRowItem(
                                 color = MaterialTheme.colorScheme.error
                             )
                         },
+                        enabled = !isBusy,
                         leadingIcon = {
                             Icon(
                                 Icons.Default.DeleteOutline,
