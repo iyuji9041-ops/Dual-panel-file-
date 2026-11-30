@@ -28,9 +28,6 @@ import com.zaswix.dualfiles.ui.components.FloatingDragPreviewOverlay
 import com.zaswix.dualfiles.ui.theme.DualFilesTheme
 import com.zaswix.dualfiles.viewmodel.DragPayload
 import com.zaswix.dualfiles.viewmodel.DualFileViewModel
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -207,12 +204,13 @@ class DualFileUiTest {
     }
 
     @Test
-    fun `back navigation clears selection first then navigates up`() = runBlocking {
+    fun `back navigation clears selection first then navigates up`() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val vm = DualFileViewModel(app)
-        val rootPath = withTimeout(5_000L) {
-            vm.uiState.first { it.leftPane.rootPath.isNotBlank() }.leftPane.rootPath
+        composeRule.waitUntil(5_000L) {
+            vm.uiState.value.leftPane.rootPath.isNotBlank()
         }
+        val rootPath = vm.uiState.value.leftPane.rootPath
         val subFolder = java.io.File(rootPath, "Photos").apply { mkdirs() }
 
         vm.navigateToDirectory(PaneId.LEFT, subFolder.absolutePath)
