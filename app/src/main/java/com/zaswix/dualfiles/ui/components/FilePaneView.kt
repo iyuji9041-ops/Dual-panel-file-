@@ -70,22 +70,29 @@ import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material.icons.filled.Unarchive
 import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Badge
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -138,6 +145,7 @@ import com.zaswix.dualfiles.data.OperationManager
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
 import com.zaswix.dualfiles.model.DropActionMode
 import com.zaswix.dualfiles.model.FileItem
 import com.zaswix.dualfiles.model.PaneId
@@ -190,6 +198,7 @@ fun fileCategoryTint(category: FileCategory): Color {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FilePaneView(
     paneState: PaneState,
@@ -222,6 +231,10 @@ fun FilePaneView(
     onRequestExtractZip: (FileItem, Boolean) -> Unit,
     onTransferSelectedToOpposite: (DropActionMode) -> Unit,
     onTransferSingleToOpposite: (FileItem, DropActionMode) -> Unit,
+    onRefreshPane: () -> Unit = {},
+    onToggleShowHidden: () -> Unit = {},
+    onRequestFolderCount: (String) -> Unit = {},
+    onGrantSafReadOnly: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val paneId = paneState.paneId
@@ -510,6 +523,20 @@ fun FilePaneView(
                                     },
                                     modifier = Modifier.testTag("sort_button_${paneId.name.lowercase()}")
                                 )
+                                DropdownMenuItem(
+                                    text = { Text(if (paneState.showHidden) "Hide hidden files" else "Show hidden files") },
+                                    leadingIcon = {
+                                        Icon(
+                                            if (paneState.showHidden) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                            contentDescription = null
+                                        )
+                                    },
+                                    onClick = {
+                                        showAddMenu = false
+                                        onToggleShowHidden()
+                                    },
+                                    modifier = Modifier.testTag("toggle_hidden_${paneId.name.lowercase()}")
+                                )
                                 HorizontalDivider()
                                 DropdownMenuItem(
                                     text = { Text("Add photos & videos") },
@@ -617,6 +644,18 @@ fun FilePaneView(
                                 .padding(horizontal = 6.dp, vertical = 2.dp)
                                 .testTag("search_input_${paneId.name.lowercase()}")
                         )
+                        if (paneState.searchQuery.isNotBlank()) {
+                            Text(
+                                text = if (paneState.isSearching && paneState.isLoading) {
+                                    "Searching…"
+                                } else {
+                                    "${paneState.items.size} result${if (paneState.items.size == 1) "" else "s"}"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp)
+                            )
+                        }
                     }
 
                     // Active-pane indicator: 3dp underline (same idea as MP's PaneHighlightView)
@@ -795,7 +834,9 @@ fun FilePaneView(
                 onSelect = onCategoryFilterChange
             )
 
-            Box(
+            PullToRefreshBox(
+                isRefreshing = paneState.isLoading,
+                onRefresh = onRefreshPane,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
@@ -821,7 +862,14 @@ fun FilePaneView(
                         }
                     )
             ) {
-                if (paneState.items.isEmpty() && dragDropState.isDragging) {
+                if (paneState.listingError != null) {
+                    RestrictedFolderState(
+                        message = paneState.listingError,
+                        isAndroidRestricted = paneState.isRestrictedFolder,
+                        onNavigateBack = onNavigateUp,
+                        onGrantSafReadOnly = onGrantSafReadOnly
+                    )
+                } else if (paneState.items.isEmpty() && dragDropState.isDragging) {
                     // Empty folder reached while dragging: still allow going back up or dropping here.
                     Column(
                         modifier = Modifier.fillMaxSize().padding(8.dp),
@@ -859,14 +907,20 @@ fun FilePaneView(
                         verticalArrangement = Arrangement.spacedBy(0.dp)
                     ) {
                         if (dragDropState.isDragging && parentPath != null) {
-                            item(key = "__parent_drop__") {
+                            item(key = "__parent_drop__", contentType = "parent_drop") {
                                 ParentFolderDropRow(paneId, parentPath, dragDropState)
                             }
                         }
                         items(
                             items = paneState.items,
-                            key = { it.path }
+                            key = { it.path },
+                            contentType = { if (it.isDirectory) "folder" else it.category.name }
                         ) { item ->
+                            if (item.isDirectory && item.childCount < 0) {
+                                LaunchedEffect(item.path) {
+                                    onRequestFolderCount(item.path)
+                                }
+                            }
                             val isSelected = paneState.selectedPaths.contains(item.path)
                             val isHoveredFolder = dragDropState.hoveredFolder?.paneId == paneId &&
                                 dragDropState.hoveredFolder?.folderPath == item.path
@@ -925,14 +979,20 @@ fun FilePaneView(
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         if (dragDropState.isDragging && parentPath != null) {
-                            item(key = "__parent_drop__", span = { GridItemSpan(maxLineSpan) }) {
+                            item(key = "__parent_drop__", contentType = "parent_drop", span = { GridItemSpan(maxLineSpan) }) {
                                 ParentFolderDropRow(paneId, parentPath, dragDropState)
                             }
                         }
                         items(
                             items = paneState.items,
-                            key = { it.path }
+                            key = { it.path },
+                            contentType = { if (it.isDirectory) "folder" else it.category.name }
                         ) { item ->
+                            if (item.isDirectory && item.childCount < 0) {
+                                LaunchedEffect(item.path) {
+                                    onRequestFolderCount(item.path)
+                                }
+                            }
                             val isSelected = paneState.selectedPaths.contains(item.path)
                             val isHoveredFolder = dragDropState.hoveredFolder?.paneId == paneId &&
                                 dragDropState.hoveredFolder?.folderPath == item.path
@@ -1078,7 +1138,10 @@ private fun FileListRowItem(
                     )
                 } else if (item.isPhoto) {
                     AsyncImage(
-                        model = File(item.path),
+                        model = ImageRequest.Builder(context)
+                            .data(File(item.path))
+                            .size(192, 192)
+                            .build(),
                         contentDescription = item.name,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
@@ -1393,8 +1456,12 @@ private fun FileGridCardItem(
                         .clip(RoundedCornerShape(10.dp))
                         .background(MaterialTheme.colorScheme.surfaceContainerHighest)
                 ) {
+                    val gridContext = LocalContext.current
                     AsyncImage(
-                        model = File(item.path),
+                        model = ImageRequest.Builder(gridContext)
+                            .data(File(item.path))
+                            .size(256, 256)
+                            .build(),
                         contentDescription = item.name,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
@@ -1497,6 +1564,65 @@ private fun FileGridCardItem(
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+        }
+    }
+}
+
+@Composable
+private fun RestrictedFolderState(
+    message: String,
+    isAndroidRestricted: Boolean,
+    onNavigateBack: () -> Unit,
+    onGrantSafReadOnly: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(20.dp)
+            .testTag("restricted_folder_state"),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Icon(
+            imageVector = Icons.Default.FolderOpen,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.tertiary,
+            modifier = Modifier.size(36.dp)
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+        Text(
+            text = if (isAndroidRestricted) "Folder blocked by Android" else "Cannot read folder",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = message,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(modifier = Modifier.height(14.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(
+                onClick = onNavigateBack,
+                modifier = Modifier.testTag("restricted_back_button")
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Back")
+            }
+            if (isAndroidRestricted) {
+                FilledTonalButton(
+                    onClick = onGrantSafReadOnly,
+                    modifier = Modifier.testTag("restricted_saf_button")
+                ) {
+                    Text("Open via SAF")
+                }
+            }
         }
     }
 }

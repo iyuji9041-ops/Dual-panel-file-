@@ -4,15 +4,21 @@ import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.zaswix.dualfiles.data.DirectoryWatcher
 import com.zaswix.dualfiles.data.FileRepository
 import com.zaswix.dualfiles.data.OperationManager
+import com.zaswix.dualfiles.data.PersistedAppPrefs
+import com.zaswix.dualfiles.data.PersistedPanePrefs
+import com.zaswix.dualfiles.data.UserPreferencesStore
 import com.zaswix.dualfiles.model.CategoryStorageStat
 import com.zaswix.dualfiles.model.ConflictDecision
 import com.zaswix.dualfiles.model.ConflictPrompt
 import com.zaswix.dualfiles.model.DropActionMode
+import com.zaswix.dualfiles.model.FileCategory
 import com.zaswix.dualfiles.model.FileDetailsInfo
 import com.zaswix.dualfiles.model.FileItem
 import com.zaswix.dualfiles.model.ItemTransferResult
+import com.zaswix.dualfiles.model.ListingResult
 import com.zaswix.dualfiles.model.MediaGallerySession
 import com.zaswix.dualfiles.model.NewFileTemplate
 import com.zaswix.dualfiles.model.OperationProgress
@@ -25,11 +31,20 @@ import com.zaswix.dualfiles.model.StorageRoot
 import com.zaswix.dualfiles.model.TransferRecord
 import com.zaswix.dualfiles.model.ViewLayoutMode
 import com.zaswix.dualfiles.ui.theme.MaterialPaletteStyle
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 data class DragPayload(
@@ -65,10 +80,24 @@ data class DualFileUiState(
     fun pane(id: PaneId): PaneState = if (id == PaneId.LEFT) leftPane else rightPane
 }
 
+private data class PaneListingParams(
+    val path: String,
+    val rootPath: String,
+    val rootTitle: String,
+    val sortOption: SortOption,
+    val categoryFilter: FileCategory?,
+    val showHidden: Boolean,
+    val searchQuery: String,
+    val safTreeUri: String?,
+    val refreshTick: Long
+)
+
+@OptIn(ExperimentalCoroutinesApi::class)
 class DualFileViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repository = FileRepository(application.applicationContext)
     private val operationManager = OperationManager.getInstance(application.applicationContext)
+    private val prefsStore = UserPreferencesStore(application.applicationContext)
 
     private val _uiState = MutableStateFlow(DualFileUiState())
     val uiState: StateFlow<DualFileUiState> = _uiState.asStateFlow()
@@ -77,11 +106,23 @@ class DualFileViewModel(application: Application) : AndroidViewModel(application
     private val _trash = MutableStateFlow<List<com.zaswix.dualfiles.data.TrashEntry>>(emptyList())
     val trash: StateFlow<List<com.zaswix.dualfiles.data.TrashEntry>> = _trash.asStateFlow()
 
+    private val leftRefreshTick = MutableStateFlow(0L)
+    private val rightRefreshTick = MutableStateFlow(0L)
+
+    private val childCountCacheLock = Any()
+    private val childCountCache = object : LinkedHashMap<String, Int>(128, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Int>?): Boolean = size > 500
+    }
+    private val pendingCountPaths = mutableSetOf<String>()
+
     init {
-        initializeWorkspaces()
+        startPaneListingPipeline(PaneId.LEFT, leftRefreshTick)
+        startPaneListingPipeline(PaneId.RIGHT, rightRefreshTick)
+        startDirectoryWatcher(PaneId.LEFT)
+        startDirectoryWatcher(PaneId.RIGHT)
         observeOperationEngine()
-        // Housekeeping: clean up leftover .part artifacts from any interrupted run & expired trash.
         viewModelScope.launch {
+            initializeWorkspaces()
             val interrupted = operationManager.recoverInterruptedOperations()
             if (interrupted.isNotEmpty()) {
                 postMessage(
@@ -90,7 +131,139 @@ class DualFileViewModel(application: Application) : AndroidViewModel(application
             }
             repository.purgeOldTrash(30)
         }
-        startLiveStorageTicker()
+    }
+
+    private fun startPaneListingPipeline(paneId: PaneId, refreshTickFlow: StateFlow<Long>) {
+        viewModelScope.launch {
+            var lastQuery = ""
+            val paramsFlow = uiState.map { state ->
+                val pane = state.pane(paneId)
+                PaneListingParams(
+                    path = pane.currentPath,
+                    rootPath = pane.rootPath,
+                    rootTitle = pane.rootTitle,
+                    sortOption = pane.sortOption,
+                    categoryFilter = pane.categoryFilter,
+                    showHidden = pane.showHidden,
+                    searchQuery = pane.searchQuery,
+                    safTreeUri = pane.safTreeUri,
+                    refreshTick = 0L
+                )
+            }
+            kotlinx.coroutines.flow.combine(paramsFlow, refreshTickFlow) { p, tick ->
+                p.copy(refreshTick = tick)
+            }
+                .distinctUntilChanged()
+                .collectLatest { params ->
+                    if (params.path.isBlank()) return@collectLatest
+
+                    val isSearch = params.searchQuery.isNotBlank()
+                    val queryChanged = params.searchQuery != lastQuery
+                    lastQuery = params.searchQuery
+
+                    updatePaneState(paneId) {
+                        it.copy(
+                            isLoading = true,
+                            isSearching = isSearch
+                        )
+                    }
+
+                    if (isSearch && queryChanged) {
+                        delay(300L)
+                    }
+
+                    val countsSnapshot = synchronized(childCountCacheLock) { childCountCache.toMap() }
+                    val listingResult = withContext(Dispatchers.IO) {
+                        if (params.safTreeUri != null) {
+                            repository.listSafTreeChildren(
+                                treeUriString = params.safTreeUri,
+                                sortOption = params.sortOption,
+                                showHidden = params.showHidden,
+                                categoryFilter = params.categoryFilter
+                            )
+                        } else {
+                            repository.listDirectory(
+                                dirPath = params.path,
+                                sortOption = params.sortOption,
+                                searchQuery = params.searchQuery,
+                                showHidden = params.showHidden,
+                                categoryFilter = params.categoryFilter,
+                                cachedChildCounts = countsSnapshot
+                            )
+                        }
+                    }
+
+                    val breadcrumbs = withContext(Dispatchers.IO) {
+                        repository.buildBreadcrumbs(
+                            currentPath = params.path,
+                            rootPath = params.rootPath,
+                            rootTitle = params.rootTitle
+                        )
+                    }
+                    val (free, total) = withContext(Dispatchers.IO) {
+                        repository.getStorageSpace(params.path)
+                    }
+
+                    updatePaneState(paneId) { pane ->
+                        when (listingResult) {
+                            is ListingResult.Success -> {
+                                val validPaths = listingResult.items.map { it.path }.toSet()
+                                pane.copy(
+                                    items = listingResult.items,
+                                    breadcrumbs = breadcrumbs,
+                                    selectedPaths = pane.selectedPaths.intersect(validPaths),
+                                    freeSpaceBytes = free,
+                                    totalSpaceBytes = total,
+                                    isLoading = false,
+                                    isSearching = false,
+                                    listingError = null,
+                                    isRestrictedFolder = false
+                                )
+                            }
+                            is ListingResult.Unreadable -> {
+                                pane.copy(
+                                    items = emptyList(),
+                                    breadcrumbs = breadcrumbs,
+                                    selectedPaths = emptySet(),
+                                    freeSpaceBytes = free,
+                                    totalSpaceBytes = total,
+                                    isLoading = false,
+                                    isSearching = false,
+                                    listingError = listingResult.reason,
+                                    isRestrictedFolder = listingResult.isAndroidRestricted
+                                )
+                            }
+                            is ListingResult.Missing -> {
+                                pane.copy(
+                                    items = emptyList(),
+                                    breadcrumbs = breadcrumbs,
+                                    selectedPaths = emptySet(),
+                                    freeSpaceBytes = free,
+                                    totalSpaceBytes = total,
+                                    isLoading = false,
+                                    isSearching = false,
+                                    listingError = listingResult.reason,
+                                    isRestrictedFolder = false
+                                )
+                            }
+                        }
+                    }
+                }
+        }
+    }
+
+    private fun startDirectoryWatcher(paneId: PaneId) {
+        viewModelScope.launch {
+            uiState
+                .map { it.pane(paneId).currentPath }
+                .distinctUntilChanged()
+                .flatMapLatest { path ->
+                    if (path.isBlank()) emptyFlow() else DirectoryWatcher.observeDirectory(path, debounceMs = 300L)
+                }
+                .collect {
+                    refreshPane(paneId)
+                }
+        }
     }
 
     private fun observeOperationEngine() {
@@ -125,24 +298,41 @@ class DualFileViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    /**
-     * Live free/used numbers: re-reads StatFs for both panes every few seconds so the storage
-     * strip stays correct while files are downloaded/deleted by other apps too.
-     */
-    private fun startLiveStorageTicker() {
+    /** Called by the lifecycle-aware STARTED collector in the UI. */
+    suspend fun refreshStorageSpace() {
+        for (paneId in listOf(PaneId.LEFT, PaneId.RIGHT)) {
+            val path = _uiState.value.pane(paneId).currentPath
+            if (path.isBlank()) continue
+            val (free, total) = withContext(Dispatchers.IO) {
+                repository.getStorageSpace(path)
+            }
+            val pane = _uiState.value.pane(paneId)
+            if (pane.freeSpaceBytes != free || pane.totalSpaceBytes != total) {
+                updatePaneState(paneId) { it.copy(freeSpaceBytes = free, totalSpaceBytes = total) }
+            }
+        }
+    }
+
+    fun requestChildCount(paneId: PaneId, folderPath: String) {
+        synchronized(childCountCacheLock) {
+            if (childCountCache.containsKey(folderPath) || !pendingCountPaths.add(folderPath)) return
+        }
         viewModelScope.launch {
-            while (true) {
-                kotlinx.coroutines.delay(4000)
-                for (paneId in listOf(PaneId.LEFT, PaneId.RIGHT)) {
-                    val path = _uiState.value.pane(paneId).currentPath
-                    if (path.isBlank()) continue
-                    val (free, total) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                        repository.getStorageSpace(path)
+            val count = withContext(Dispatchers.IO) {
+                repository.countDirectChildren(folderPath)
+            }
+            synchronized(childCountCacheLock) {
+                pendingCountPaths.remove(folderPath)
+                if (count >= 0) childCountCache[folderPath] = count
+            }
+            if (count >= 0) {
+                updatePaneState(paneId) { pane ->
+                    val updatedItems = pane.items.map { item ->
+                        if (item.path == folderPath && item.childCount != count) {
+                            item.copy(childCount = count)
+                        } else item
                     }
-                    val pane = _uiState.value.pane(paneId)
-                    if (pane.freeSpaceBytes != free || pane.totalSpaceBytes != total) {
-                        updatePaneState(paneId) { it.copy(freeSpaceBytes = free, totalSpaceBytes = total) }
-                    }
+                    pane.copy(items = updatedItems)
                 }
             }
         }
@@ -150,38 +340,72 @@ class DualFileViewModel(application: Application) : AndroidViewModel(application
 
     /** Call after the user grants "All files access" so the SD card / shared storage appear. */
     fun reloadStorageRoots() {
-        _uiState.update { it.copy(storageRoots = repository.getStorageRoots()) }
-        refreshBothPanes()
+        viewModelScope.launch {
+            val roots = withContext(Dispatchers.IO) { repository.getStorageRoots() }
+            _uiState.update { it.copy(storageRoots = roots) }
+            refreshBothPanes()
+        }
     }
 
-    private fun initializeWorkspaces() {
-        val roots = repository.getStorageRoots()
+    private suspend fun initializeWorkspaces() {
+        val (roots, saved) = withContext(Dispatchers.IO) {
+            repository.getStorageRoots() to prefsStore.load()
+        }
         val driveA = roots.firstOrNull { it.id == "storage_a" } ?: roots.first()
         val driveB = roots.firstOrNull { it.id == "storage_b" } ?: roots.last()
 
-        val (freeA, totalA) = repository.getStorageSpace(driveA.rootPath)
-        val (freeB, totalB) = repository.getStorageSpace(driveB.rootPath)
+        val leftPath = saved.leftPane.currentPath?.takeIf { File(it).let { f -> f.exists() && f.isDirectory } }
+            ?: driveA.rootPath
+        val leftRoot = saved.leftPane.rootPath?.takeIf { File(it).let { f -> f.exists() && f.isDirectory } }
+            ?: driveA.rootPath
+        val leftTitle = if (leftRoot == saved.leftPane.rootPath && !saved.leftPane.rootTitle.isNullOrBlank()) {
+            saved.leftPane.rootTitle
+        } else {
+            driveA.title
+        }
+
+        val rightPath = saved.rightPane.currentPath?.takeIf { File(it).let { f -> f.exists() && f.isDirectory } }
+            ?: driveB.rootPath
+        val rightRoot = saved.rightPane.rootPath?.takeIf { File(it).let { f -> f.exists() && f.isDirectory } }
+            ?: driveB.rootPath
+        val rightTitle = if (rightRoot == saved.rightPane.rootPath && !saved.rightPane.rootTitle.isNullOrBlank()) {
+            saved.rightPane.rootTitle
+        } else {
+            driveB.title
+        }
+
+        val (freeA, totalA) = withContext(Dispatchers.IO) { repository.getStorageSpace(leftPath) }
+        val (freeB, totalB) = withContext(Dispatchers.IO) { repository.getStorageSpace(rightPath) }
 
         _uiState.update { state ->
             state.copy(
                 storageRoots = roots,
+                darkThemeOverride = saved.darkThemeOverride,
+                paletteStyle = saved.paletteStyle,
+                splitOrientation = saved.splitOrientation,
+                hasUserOverriddenSplit = saved.hasUserOverriddenSplit,
                 leftPane = state.leftPane.copy(
-                    currentPath = driveA.rootPath,
-                    rootPath = driveA.rootPath,
-                    rootTitle = driveA.title,
+                    currentPath = leftPath,
+                    rootPath = leftRoot,
+                    rootTitle = leftTitle,
+                    sortOption = saved.leftPane.sortOption,
+                    viewMode = saved.leftPane.viewMode,
+                    showHidden = saved.leftPane.showHidden,
                     freeSpaceBytes = freeA,
                     totalSpaceBytes = totalA
                 ),
                 rightPane = state.rightPane.copy(
-                    currentPath = driveB.rootPath,
-                    rootPath = driveB.rootPath,
-                    rootTitle = driveB.title,
+                    currentPath = rightPath,
+                    rootPath = rightRoot,
+                    rootTitle = rightTitle,
+                    sortOption = saved.rightPane.sortOption,
+                    viewMode = saved.rightPane.viewMode,
+                    showHidden = saved.rightPane.showHidden,
                     freeSpaceBytes = freeB,
                     totalSpaceBytes = totalB
                 )
             )
         }
-        refreshBothPanes()
     }
 
     fun refreshBothPanes() {
@@ -190,40 +414,22 @@ class DualFileViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun refreshPane(paneId: PaneId) {
-        viewModelScope.launch {
-            val currentPane = _uiState.value.pane(paneId)
-            if (currentPane.currentPath.isBlank()) return@launch
-
-            val items = repository.listFiles(
-                dirPath = currentPane.currentPath,
-                sortOption = currentPane.sortOption,
-                searchQuery = currentPane.searchQuery,
-                showHidden = currentPane.showHidden,
-                categoryFilter = currentPane.categoryFilter
-            )
-            val breadcrumbs = repository.buildBreadcrumbs(
-                currentPath = currentPane.currentPath,
-                rootPath = currentPane.rootPath,
-                rootTitle = currentPane.rootTitle
-            )
-            val (free, total) = repository.getStorageSpace(currentPane.currentPath)
-
-            updatePaneState(paneId) { pane ->
-                val validPaths = items.map { it.path }.toSet()
-                pane.copy(
-                    items = items,
-                    breadcrumbs = breadcrumbs,
-                    selectedPaths = pane.selectedPaths.intersect(validPaths),
-                    freeSpaceBytes = free,
-                    totalSpaceBytes = total
-                )
+        val currentPath = _uiState.value.pane(paneId).currentPath
+        if (currentPath.isNotBlank()) {
+            synchronized(childCountCacheLock) {
+                val prefix = if (currentPath.endsWith(File.separator)) currentPath else currentPath + File.separator
+                childCountCache.keys.removeAll { it == currentPath || it.startsWith(prefix) }
             }
+        }
+        if (paneId == PaneId.LEFT) {
+            leftRefreshTick.update { it + 1 }
+        } else {
+            rightRefreshTick.update { it + 1 }
         }
     }
 
-    fun setCategoryFilter(paneId: PaneId, category: com.zaswix.dualfiles.model.FileCategory?) {
+    fun setCategoryFilter(paneId: PaneId, category: FileCategory?) {
         updatePaneState(paneId) { it.copy(categoryFilter = category) }
-        refreshPane(paneId)
     }
 
     fun setActivePane(paneId: PaneId) {
@@ -238,10 +444,17 @@ class DualFileViewModel(application: Application) : AndroidViewModel(application
             pane.copy(
                 currentPath = dir.absolutePath,
                 selectedPaths = emptySet(),
-                searchQuery = ""
+                searchQuery = "",
+                safTreeUri = null
             )
         }
-        refreshPane(paneId)
+        persistPreferences()
+    }
+
+    fun grantSafTreeForPane(paneId: PaneId, treeUri: String) {
+        updatePaneState(paneId) { pane ->
+            pane.copy(safTreeUri = treeUri, listingError = null)
+        }
     }
 
     fun switchStorageRoot(paneId: PaneId, root: StorageRoot) {
@@ -252,14 +465,19 @@ class DualFileViewModel(application: Application) : AndroidViewModel(application
                 rootPath = root.rootPath,
                 rootTitle = root.title,
                 selectedPaths = emptySet(),
-                searchQuery = ""
+                searchQuery = "",
+                safTreeUri = null
             )
         }
-        refreshPane(paneId)
+        persistPreferences()
     }
 
     fun navigateUp(paneId: PaneId): Boolean {
         val pane = _uiState.value.pane(paneId)
+        if (pane.safTreeUri != null) {
+            updatePaneState(paneId) { it.copy(safTreeUri = null) }
+            return true
+        }
         val currentFile = File(pane.currentPath)
         val rootFile = File(pane.rootPath)
         if (runCatching { currentFile.canonicalPath == rootFile.canonicalPath }.getOrDefault(false)) {
@@ -298,12 +516,16 @@ class DualFileViewModel(application: Application) : AndroidViewModel(application
 
     fun updateSearchQuery(paneId: PaneId, query: String) {
         updatePaneState(paneId) { it.copy(searchQuery = query) }
-        refreshPane(paneId)
     }
 
     fun updateSortOption(paneId: PaneId, sortOption: SortOption) {
         updatePaneState(paneId) { it.copy(sortOption = sortOption) }
-        refreshPane(paneId)
+        persistPreferences()
+    }
+
+    fun toggleShowHidden(paneId: PaneId) {
+        updatePaneState(paneId) { it.copy(showHidden = !it.showHidden) }
+        persistPreferences()
     }
 
     fun toggleViewLayoutMode(paneId: PaneId) {
@@ -311,6 +533,7 @@ class DualFileViewModel(application: Application) : AndroidViewModel(application
             val next = if (pane.viewMode == ViewLayoutMode.LIST) ViewLayoutMode.GRID else ViewLayoutMode.LIST
             pane.copy(viewMode = next)
         }
+        persistPreferences()
     }
 
     fun toggleSplitOrientation() {
@@ -322,6 +545,7 @@ class DualFileViewModel(application: Application) : AndroidViewModel(application
             }
             state.copy(splitOrientation = next, hasUserOverriddenSplit = true)
         }
+        persistPreferences()
     }
 
     fun applyResponsiveSplitDefault(isWideScreen: Boolean) {
@@ -345,7 +569,7 @@ class DualFileViewModel(application: Application) : AndroidViewModel(application
                 rightPane = leftCopy.copy(paneId = PaneId.RIGHT)
             )
         }
-        refreshBothPanes()
+        persistPreferences()
         postMessage("Swapped Pane A and Pane B")
     }
 
@@ -358,11 +582,42 @@ class DualFileViewModel(application: Application) : AndroidViewModel(application
                 currentPath = sourcePane.currentPath,
                 rootPath = sourcePane.rootPath,
                 rootTitle = sourcePane.rootTitle,
-                selectedPaths = emptySet()
+                selectedPaths = emptySet(),
+                safTreeUri = sourcePane.safTreeUri
             )
         }
-        refreshPane(oppositeId)
+        persistPreferences()
         postMessage("Synced ${activeId.title} folder to ${oppositeId.title}")
+    }
+
+    private fun persistPreferences() {
+        val s = _uiState.value
+        viewModelScope.launch(Dispatchers.IO) {
+            prefsStore.save(
+                PersistedAppPrefs(
+                    leftPane = PersistedPanePrefs(
+                        currentPath = s.leftPane.currentPath.takeIf { it.isNotBlank() },
+                        rootPath = s.leftPane.rootPath.takeIf { it.isNotBlank() },
+                        rootTitle = s.leftPane.rootTitle.takeIf { it.isNotBlank() },
+                        sortOption = s.leftPane.sortOption,
+                        viewMode = s.leftPane.viewMode,
+                        showHidden = s.leftPane.showHidden
+                    ),
+                    rightPane = PersistedPanePrefs(
+                        currentPath = s.rightPane.currentPath.takeIf { it.isNotBlank() },
+                        rootPath = s.rightPane.rootPath.takeIf { it.isNotBlank() },
+                        rootTitle = s.rightPane.rootTitle.takeIf { it.isNotBlank() },
+                        sortOption = s.rightPane.sortOption,
+                        viewMode = s.rightPane.viewMode,
+                        showHidden = s.rightPane.showHidden
+                    ),
+                    darkThemeOverride = s.darkThemeOverride,
+                    paletteStyle = s.paletteStyle,
+                    splitOrientation = s.splitOrientation,
+                    hasUserOverriddenSplit = s.hasUserOverriddenSplit
+                )
+            )
+        }
     }
 
     fun buildDragPayload(paneId: PaneId, draggedItem: FileItem): DragPayload {
@@ -739,6 +994,7 @@ class DualFileViewModel(application: Application) : AndroidViewModel(application
 
     fun setPaletteStyle(style: MaterialPaletteStyle) {
         _uiState.update { it.copy(paletteStyle = style) }
+        persistPreferences()
     }
 
     fun toggleDarkTheme() {
@@ -746,6 +1002,7 @@ class DualFileViewModel(application: Application) : AndroidViewModel(application
             val current = state.darkThemeOverride ?: true
             state.copy(darkThemeOverride = !current)
         }
+        persistPreferences()
     }
 
     fun clearStatusMessage() {

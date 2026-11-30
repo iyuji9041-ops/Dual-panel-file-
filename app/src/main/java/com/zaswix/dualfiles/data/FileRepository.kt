@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Environment
 import android.os.StatFs
 import android.os.storage.StorageManager
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.system.Os
 import android.system.OsConstants
@@ -25,6 +26,7 @@ import com.zaswix.dualfiles.model.FileItem
 import com.zaswix.dualfiles.model.ImportResult
 import com.zaswix.dualfiles.model.ItemTransferResult
 import com.zaswix.dualfiles.model.ItemTransferStatus
+import com.zaswix.dualfiles.model.ListingResult
 import com.zaswix.dualfiles.model.SortOption
 import com.zaswix.dualfiles.model.StorageRoot
 import com.zaswix.dualfiles.model.TransferBatchResult
@@ -83,6 +85,9 @@ class FileRepository(
         private const val MAX_ZIP_ENTRIES = 10_000
         private const val MAX_ZIP_UNCOMPRESSED_BYTES = 2L * 1024 * 1024 * 1024
         private const val ZIP_FREE_SPACE_MARGIN_BYTES = 8L * 1024 * 1024
+        private const val MAX_SEARCH_DEPTH = 5
+        private const val MAX_SEARCH_RESULTS = 500
+        private const val MAX_SEARCH_DURATION_MS = 2500L
         private val ILLEGAL_NAME_CHARS = setOf('/', '\\', ':', '*', '?', '"', '<', '>', '|')
 
         /**
@@ -328,27 +333,68 @@ class FileRepository(
         searchQuery: String,
         showHidden: Boolean,
         categoryFilter: FileCategory? = null
-    ): List<FileItem> = withContext(Dispatchers.IO) {
+    ): List<FileItem> {
+        return when (val result = listDirectory(dirPath, sortOption, searchQuery, showHidden, categoryFilter)) {
+            is ListingResult.Success -> result.items
+            else -> emptyList()
+        }
+    }
+
+    suspend fun listDirectory(
+        dirPath: String,
+        sortOption: SortOption,
+        searchQuery: String,
+        showHidden: Boolean,
+        categoryFilter: FileCategory? = null,
+        cachedChildCounts: Map<String, Int> = emptyMap()
+    ): ListingResult = withContext(Dispatchers.IO) {
         val dir = File(dirPath)
-        if (!dir.exists() || !dir.isDirectory) return@withContext emptyList()
+        if (!dir.exists() || !dir.isDirectory) {
+            return@withContext ListingResult.Missing("Folder no longer exists.")
+        }
 
-        val rawFiles = if (searchQuery.isBlank()) {
-            dir.listFiles()?.toList().orEmpty()
+        val isAndroidRestrictedPath = dirPath.contains("/Android/data") || dirPath.contains("/Android/obb")
+        val directChildren: Array<File>? = try {
+            dir.listFiles()
+        } catch (_: SecurityException) {
+            null
+        }
+
+        if (directChildren == null) {
+            val reason = if (isAndroidRestrictedPath) {
+                "Android restricts direct access to Android/data and Android/obb folders on Android 11+."
+            } else {
+                "Cannot read this folder (permission denied by system)."
+            }
+            return@withContext ListingResult.Unreadable(
+                reason = reason,
+                isAndroidRestricted = isAndroidRestrictedPath
+            )
+        }
+
+        val context = currentCoroutineContext()
+        val rawFiles: List<File> = if (searchQuery.isBlank()) {
+            directChildren.toList()
         } else {
-            dir.walkTopDown()
-                .maxDepth(5)
-                .filter { it.absolutePath != dir.absolutePath }
-                .filter { it.name.contains(searchQuery.trim(), ignoreCase = true) }
-                .toList()
+            searchDirectoryBounded(
+                rootDir = dir,
+                query = searchQuery.trim(),
+                showHidden = showHidden,
+                ensureActive = { context.ensureActive() }
+            )
         }
 
-        val filtered = rawFiles.filter { file ->
-            showHidden || !file.name.startsWith(".")
-        }.map { file ->
-            file.toFileItem()
-        }.filter { item ->
-            categoryFilter == null || item.isDirectory || item.category == categoryFilter
-        }
+        val filtered = rawFiles.asSequence()
+            .filter { file -> showHidden || !file.name.startsWith(".") }
+            .map { file ->
+                val item = file.toFileItem(computeChildCount = false)
+                val cachedCount = if (item.isDirectory) cachedChildCounts[item.path] else null
+                if (cachedCount != null) item.copy(childCount = cachedCount) else item
+            }
+            .filter { item ->
+                categoryFilter == null || item.isDirectory || item.category == categoryFilter
+            }
+            .toList()
 
         val comparator = when (sortOption) {
             SortOption.NAME_ASC -> compareBy<FileItem> { !it.isDirectory }
@@ -366,7 +412,119 @@ class FileRepository(
                 .thenBy(String.CASE_INSENSITIVE_ORDER) { it.name }
         }
 
-        filtered.sortedWith(comparator)
+        ListingResult.Success(filtered.sortedWith(comparator))
+    }
+
+    private fun searchDirectoryBounded(
+        rootDir: File,
+        query: String,
+        showHidden: Boolean,
+        ensureActive: () -> Unit
+    ): List<File> {
+        val matches = mutableListOf<File>()
+        val deadline = System.currentTimeMillis() + MAX_SEARCH_DURATION_MS
+        val queue = ArrayDeque<Pair<File, Int>>()
+        queue.addLast(rootDir to 0)
+
+        while (queue.isNotEmpty()) {
+            ensureActive()
+            if (matches.size >= MAX_SEARCH_RESULTS || System.currentTimeMillis() > deadline) break
+            val (current, depth) = queue.removeFirst()
+            val children = try {
+                current.listFiles()
+            } catch (_: SecurityException) {
+                null
+            } ?: continue
+
+            for (child in children) {
+                ensureActive()
+                if (!showHidden && child.name.startsWith(".")) continue
+                if (child.name.contains(query, ignoreCase = true)) {
+                    matches.add(child)
+                    if (matches.size >= MAX_SEARCH_RESULTS) break
+                }
+                if (child.isDirectory && !isSymlink(child) && depth + 1 < MAX_SEARCH_DEPTH) {
+                    queue.addLast(child to (depth + 1))
+                }
+            }
+        }
+        return matches
+    }
+
+    suspend fun countDirectChildren(dirPath: String): Int = withContext(Dispatchers.IO) {
+        try {
+            File(dirPath).listFiles()?.size ?: -1
+        } catch (_: SecurityException) {
+            -1
+        }
+    }
+
+    suspend fun listSafTreeChildren(
+        treeUriString: String,
+        sortOption: SortOption,
+        showHidden: Boolean,
+        categoryFilter: FileCategory? = null
+    ): ListingResult = withContext(Dispatchers.IO) {
+        runCatching {
+            val treeUri = Uri.parse(treeUriString)
+            val docId = DocumentsContract.getTreeDocumentId(treeUri)
+            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId)
+            val projection = arrayOf(
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE,
+                DocumentsContract.Document.COLUMN_SIZE,
+                DocumentsContract.Document.COLUMN_LAST_MODIFIED
+            )
+            val items = mutableListOf<FileItem>()
+            context.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+                val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                val mimeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                val sizeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
+                val modIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+
+                while (cursor.moveToNext()) {
+                    val name = if (nameIdx >= 0) cursor.getString(nameIdx).orEmpty() else continue
+                    if (!showHidden && name.startsWith(".")) continue
+                    val mime = if (mimeIdx >= 0) cursor.getString(mimeIdx).orEmpty() else ""
+                    val isDir = mime == DocumentsContract.Document.MIME_TYPE_DIR
+                    val childDocId = if (idIdx >= 0) cursor.getString(idIdx).orEmpty() else name
+                    val size = if (!isDir && sizeIdx >= 0) cursor.getLong(sizeIdx) else 0L
+                    val modified = if (modIdx >= 0) cursor.getLong(modIdx) else 0L
+                    val category = if (isDir) FileCategory.FOLDER else categorizeExtension(File(name).extension)
+                    if (categoryFilter != null && !isDir && category != categoryFilter) continue
+
+                    val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, childDocId).toString()
+                    items.add(
+                        FileItem(
+                            path = docUri,
+                            name = name,
+                            isDirectory = isDir,
+                            sizeBytes = size,
+                            lastModified = modified,
+                            extension = if (isDir) "" else File(name).extension.lowercase(),
+                            category = category,
+                            childCount = -1,
+                            permissions = "r--r--r--"
+                        )
+                    )
+                }
+            }
+            val sorted = when (sortOption) {
+                SortOption.NAME_ASC -> items.sortedWith(compareBy<FileItem> { !it.isDirectory }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+                SortOption.NAME_DESC -> items.sortedWith(compareBy<FileItem> { !it.isDirectory }.thenByDescending(String.CASE_INSENSITIVE_ORDER) { it.name })
+                SortOption.SIZE_DESC -> items.sortedWith(compareBy<FileItem> { !it.isDirectory }.thenByDescending { it.sizeBytes })
+                SortOption.DATE_DESC -> items.sortedWith(compareBy<FileItem> { !it.isDirectory }.thenByDescending { it.lastModified })
+                SortOption.TYPE -> items.sortedWith(compareBy<FileItem> { !it.isDirectory }.thenBy { it.category.ordinal })
+            }
+            ListingResult.Success(sorted)
+        }.getOrElse { err ->
+            ListingResult.Unreadable(
+                reason = err.message ?: "Unable to read granted folder.",
+                isAndroidRestricted = true
+            )
+        }
     }
 
     fun buildBreadcrumbs(currentPath: String, rootPath: String, rootTitle: String): List<BreadcrumbSegment> {
@@ -1541,7 +1699,7 @@ class FileRepository(
             runCatching {
                 val file = File(path)
                 require(file.exists()) { "File no longer exists." }
-                val item = file.toFileItem()
+                val item = file.toFileItem(computeChildCount = true)
 
                 if (file.isDirectory) {
                     val totalSize = computeSizeRecursively(file)
@@ -1641,10 +1799,10 @@ class FileRepository(
         }
     }
 
-    private fun File.toFileItem(): FileItem {
+    private fun File.toFileItem(computeChildCount: Boolean = false): FileItem {
         val isDir = isDirectory
         val ext = if (isDir) "" else extension.lowercase()
-        val count = if (isDir) (listFiles()?.size ?: 0) else 0
+        val count = if (isDir && computeChildCount) (runCatching { listFiles()?.size }.getOrNull() ?: -1) else -1
         val perms = buildString {
             append(if (isDir) "d" else "-")
             append(if (canRead()) "r" else "-")
@@ -1668,7 +1826,11 @@ class FileRepository(
 
     private fun categorizeFile(file: File): FileCategory {
         if (file.isDirectory) return FileCategory.FOLDER
-        return when (file.extension.lowercase()) {
+        return categorizeExtension(file.extension)
+    }
+
+    private fun categorizeExtension(extension: String): FileCategory {
+        return when (extension.lowercase()) {
             "jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "svg" -> FileCategory.IMAGE
             "mp4", "mkv", "webm", "mov", "3gp", "avi", "m4v" -> FileCategory.VIDEO
             "mp3", "m4a", "aac", "wav", "flac", "ogg", "oga", "opus", "amr", "wma", "mid", "midi" -> FileCategory.AUDIO

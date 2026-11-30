@@ -22,12 +22,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.zaswix.dualfiles.data.StoragePermission
 import com.zaswix.dualfiles.ui.DualFileManagerScreen
 import com.zaswix.dualfiles.ui.theme.DualFilesTheme
 import com.zaswix.dualfiles.viewmodel.DualFileViewModel
+import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
 
@@ -89,7 +93,19 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(tick) {
                 val granted = StoragePermission.hasAllFilesAccess(this@MainActivity)
                 if (granted && !hasAccess) dualFileViewModel.reloadStorageRoots()
+                else if (tick > 0) dualFileViewModel.refreshBothPanes()
                 hasAccess = granted
+            }
+
+            // Lifecycle-aware storage space ticker: runs only while UI is at least STARTED.
+            val lifecycleOwner = LocalLifecycleOwner.current
+            LaunchedEffect(lifecycleOwner) {
+                lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                    while (true) {
+                        delay(8000)
+                        dualFileViewModel.refreshStorageSpace()
+                    }
+                }
             }
 
             DualFilesTheme(

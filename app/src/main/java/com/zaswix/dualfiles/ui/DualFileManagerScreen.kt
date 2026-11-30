@@ -4,6 +4,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import android.content.Intent
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -133,6 +135,22 @@ fun DualFileManagerScreen(
     var compressTarget by remember { mutableStateOf<Pair<PaneId, List<String>>?>(null) }
     var safImportTargetPane by remember { mutableStateOf(PaneId.LEFT) }
     var mediaPickerTargetPane by remember { mutableStateOf(PaneId.LEFT) }
+    var safTreeTargetPane by remember { mutableStateOf(PaneId.LEFT) }
+    val screenContext = LocalContext.current
+
+    val safTreeLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri ->
+        if (treeUri != null) {
+            runCatching {
+                screenContext.contentResolver.takePersistableUriPermission(
+                    treeUri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            viewModel.grantSafTreeForPane(safTreeTargetPane, treeUri.toString())
+        }
+    }
 
     // SAF General File Picker
     val safDocumentLauncher = rememberLauncherForActivityResult(
@@ -365,6 +383,13 @@ fun DualFileManagerScreen(
                                 onTransferSingleToOpposite = { item, mode ->
                                     viewModel.transferSingleItemToOppositePane(PaneId.LEFT, item, mode)
                                 },
+                                onRefreshPane = { viewModel.refreshPane(PaneId.LEFT) },
+                                onToggleShowHidden = { viewModel.toggleShowHidden(PaneId.LEFT) },
+                                onRequestFolderCount = { path -> viewModel.requestChildCount(PaneId.LEFT, path) },
+                                onGrantSafReadOnly = {
+                                    safTreeTargetPane = PaneId.LEFT
+                                    safTreeLauncher.launch(null)
+                                },
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .weight(splitFraction)
@@ -442,6 +467,13 @@ fun DualFileManagerScreen(
                                 onTransferSingleToOpposite = { item, mode ->
                                     viewModel.transferSingleItemToOppositePane(PaneId.RIGHT, item, mode)
                                 },
+                                onRefreshPane = { viewModel.refreshPane(PaneId.RIGHT) },
+                                onToggleShowHidden = { viewModel.toggleShowHidden(PaneId.RIGHT) },
+                                onRequestFolderCount = { path -> viewModel.requestChildCount(PaneId.RIGHT, path) },
+                                onGrantSafReadOnly = {
+                                    safTreeTargetPane = PaneId.RIGHT
+                                    safTreeLauncher.launch(null)
+                                },
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .weight(1f - splitFraction)
@@ -503,6 +535,13 @@ fun DualFileManagerScreen(
                                 },
                                 onTransferSingleToOpposite = { item, mode ->
                                     viewModel.transferSingleItemToOppositePane(PaneId.LEFT, item, mode)
+                                },
+                                onRefreshPane = { viewModel.refreshPane(PaneId.LEFT) },
+                                onToggleShowHidden = { viewModel.toggleShowHidden(PaneId.LEFT) },
+                                onRequestFolderCount = { path -> viewModel.requestChildCount(PaneId.LEFT, path) },
+                                onGrantSafReadOnly = {
+                                    safTreeTargetPane = PaneId.LEFT
+                                    safTreeLauncher.launch(null)
                                 },
                                 modifier = Modifier
                                     .fillMaxHeight()
@@ -571,6 +610,13 @@ fun DualFileManagerScreen(
                                 },
                                 onTransferSingleToOpposite = { item, mode ->
                                     viewModel.transferSingleItemToOppositePane(PaneId.RIGHT, item, mode)
+                                },
+                                onRefreshPane = { viewModel.refreshPane(PaneId.RIGHT) },
+                                onToggleShowHidden = { viewModel.toggleShowHidden(PaneId.RIGHT) },
+                                onRequestFolderCount = { path -> viewModel.requestChildCount(PaneId.RIGHT, path) },
+                                onGrantSafReadOnly = {
+                                    safTreeTargetPane = PaneId.RIGHT
+                                    safTreeLauncher.launch(null)
                                 },
                                 modifier = Modifier
                                     .fillMaxHeight()

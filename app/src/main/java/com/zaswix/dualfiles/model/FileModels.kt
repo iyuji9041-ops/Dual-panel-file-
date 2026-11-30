@@ -71,7 +71,7 @@ data class FileItem(
     val lastModified: Long,
     val extension: String,
     val category: FileCategory,
-    val childCount: Int = 0,
+    val childCount: Int = -1,
     val permissions: String = "rw-r--r--",
     val isFavorite: Boolean = false
 ) {
@@ -85,7 +85,8 @@ data class FileItem(
 
     fun formattedSize(): String {
         if (isDirectory) {
-            return "$childCount item${if (childCount == 1) "" else "s"}"
+            return if (childCount < 0) "Folder"
+            else "$childCount item${if (childCount == 1) "" else "s"}"
         }
         return formatBytes(sizeBytes)
     }
@@ -94,6 +95,12 @@ data class FileItem(
         val sdf = SimpleDateFormat("dd MMM, HH:mm", Locale.getDefault())
         return sdf.format(Date(lastModified))
     }
+}
+
+sealed interface ListingResult {
+    data class Success(val items: List<FileItem>) : ListingResult
+    data class Unreadable(val reason: String, val isAndroidRestricted: Boolean) : ListingResult
+    data class Missing(val reason: String) : ListingResult
 }
 
 data class StorageRoot(
@@ -123,7 +130,12 @@ data class PaneState(
     val showHidden: Boolean = false,
     val categoryFilter: FileCategory? = null,
     val freeSpaceBytes: Long = 0L,
-    val totalSpaceBytes: Long = 0L
+    val totalSpaceBytes: Long = 0L,
+    val isLoading: Boolean = false,
+    val isSearching: Boolean = false,
+    val listingError: String? = null,
+    val isRestrictedFolder: Boolean = false,
+    val safTreeUri: String? = null
 )
 
 enum class ItemTransferStatus {
