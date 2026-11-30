@@ -172,15 +172,17 @@ class OperationManagerTest {
 
         val summary = withTimeout(5000) { doneDeferred.await() }
         assertTrue(summary.wasCancelled)
-        assertNotNull("First completed item must still have an undo record", summary.undoRecord)
-        assertEquals(1, summary.undoRecord!!.movedPairs.size)
+        val undoRecord = requireNotNull(summary.undoRecord) {
+            "First completed item must still have an undo record"
+        }
+        assertEquals(1, undoRecord.movedPairs.size)
         assertTrue(File(dst, "first.txt").exists())
         assertFalse(f1.exists())
         assertTrue("Second item must remain untouched at source", f2.exists())
         assertTrue(dst.listFiles().orEmpty().none { it.name.endsWith(".part") })
 
         // Verify undo works on the partial batch
-        repo.undoTransfer(summary.undoRecord!!).getOrThrow()
+        repo.undoTransfer(undoRecord).getOrThrow()
         assertTrue(f1.exists())
         assertFalse(File(dst, "first.txt").exists())
     }
