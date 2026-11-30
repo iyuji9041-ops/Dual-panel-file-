@@ -60,10 +60,16 @@ jobs:
 
       - name: Verify Merged Release Manifest Omits INTERNET Permission
         run: |
-          MANIFEST="app/build/intermediates/merged_manifest/release/processReleaseManifest/AndroidManifest.xml"
-          test -f "$MANIFEST"
+          MANIFEST=$(find app/build/intermediates -path "*merged_manifest*release*" -name "AndroidManifest.xml" | head -n 1)
+          if [ -z "$MANIFEST" ] || [ ! -f "$MANIFEST" ]; then
+            echo "ERROR: Merged release AndroidManifest.xml not found under app/build/intermediates!"
+            find app/build/intermediates -name "AndroidManifest.xml" || true
+            exit 1
+          fi
+          echo "Inspecting merged manifest: $MANIFEST"
           if grep -q "android.permission.INTERNET" "$MANIFEST"; then
             echo "ERROR: Unexpected INTERNET permission found in merged release manifest!"
+            grep -n "INTERNET" "$MANIFEST" || true
             exit 1
           fi
           echo "Confirmed: android.permission.INTERNET is absent from $MANIFEST"
