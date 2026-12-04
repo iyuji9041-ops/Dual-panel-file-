@@ -2,6 +2,16 @@
 
 DualFiles Material is a privacy-first, 100% offline dual-pane Android file manager built with Kotlin, Jetpack Compose, and Material 3.
 
+## Screenshots
+
+| Dark Dual-Pane | Grid View & Pane Menu | List View & Transfer Bar |
+| :---: | :---: | :---: |
+| ![Dark Dual-Pane](docs/screenshots/01-dark-side-by-side.jpg) | ![Grid View & Pane Menu](docs/screenshots/02-grid-and-pane-menu.jpg) | ![List View & Transfer Bar](docs/screenshots/03-transfer-bar-and-filters.jpg) |
+
+| Empty Folder Actions | New File Dialog | Light Theme Dual-Pane |
+| :---: | :---: | :---: |
+| ![Empty Folder Actions](docs/screenshots/04-empty-folder-actions.jpg) | ![New File Dialog](docs/screenshots/05-new-file-dialog.jpg) | ![Light Theme Dual-Pane](docs/screenshots/06-light-theme-split.jpg) |
+
 ## Features
 
 - **Dual-Pane Browsing**: Independent left/right (landscape & tablet) or top/bottom (portrait) file panes with breadcrumb navigation, list/grid views, sorting, category filters, and hidden-file toggle.
