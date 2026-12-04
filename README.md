@@ -24,10 +24,11 @@ DualFiles Material is a privacy-first, 100% offline dual-pane Android file manag
   - Interactive conflict resolution dialog (**Keep Both**, **Skip**, **Replace**, with **Apply to all**), Snackbar **Undo**, and per-item **Details** breakdown.
 - **Soft Recycle Bin**: Per-volume `.dualfiles_trash` folders with UUID metadata, restore with collision-safe naming (`name (restored).ext`), 30-day automatic purge, and storage warning when space is tight.
 - **ZIP Archives**: Compress and extract `.zip` files with UTF-8 filenames, zip-slip canonical path defense, entry/size/free-space limits, and clean `.part` staging.
-- **Built-In Viewers & Analytics**:
+- **Built-In Viewers & Whole-Device Category View**:
+  - Category chips (`Photo`, `Video`, `Audio`, `PDF`, `Document`, `Text`, `ZIP`, `APK`) list matching files across the entire device (`Everywhere` / `This folder` toggle + `Show in folder` jump).
   - Swipeable full-screen image and video gallery (`MediaGalleryViewer`) with 2048 px downsampling and proper `VideoView` resource cleanup.
-  - Lightweight text viewer/editor (capped at 64 KB) and storage breakdown sheet across internal and removable volumes.
-- **Responsive Navigation & Accessibility**: Debounced recursive search (capped at depth 5 / 500 results / 2.5 s), `FileObserver` live directory watcher, pull-to-refresh, SAF (`OpenDocumentTree`) fallback for restricted directories, Material 3 / Frosted AMOLED Dark & Light themes, TalkBack labels, 48 dp touch targets, and predictive back support.
+  - Lightweight atomic text viewer/editor (capped at 64 KB).
+- **Responsive Navigation & Optional Shizuku Access**: Debounced recursive search (capped at depth 5 / 500 results / 2.5 s), `FileObserver` live directory watcher, pull-to-refresh, SAF (`OpenDocumentTree`) fallback and optional **Shizuku** integration for `Android/data` & `Android/obb` (only started when requested by the user), Material 3 / Frosted AMOLED Dark & Light themes, TalkBack labels, 48 dp touch targets, and predictive back support.
 
 ## Permissions & Why Each Is Required
 
@@ -43,8 +44,8 @@ DualFiles Material declares **no `INTERNET` permission** and has zero network ca
 
 ## Known Limitations
 
-- **Restricted System Folders (`Android/data` & `Android/obb`)**: Android 11+ blocks direct filesystem access to other apps' private `Android/data` and `Android/obb` directories. DualFiles Material detects this state cleanly and offers a **Grant folder access (SAF)** button (`OpenDocumentTree`), though newer Android versions also restrict system file-picker grants on `Android/data` itself.
-- **Local & Removable Storage Only**: No cloud drives, SMB, FTP, or WebDAV in v1.0.0.
+- **Restricted System Folders (`Android/data` & `Android/obb`)**: Android 11+ blocks direct filesystem access to other apps' private `Android/data` and `Android/obb` directories. DualFiles Material offers an optional **Shizuku** integration (user-initiated only) as well as a **Grant folder access (SAF)** button (`OpenDocumentTree`); note that inside Shizuku-protected folders Replace/Undo/archive extract/text edit are intentionally omitted.
+- **Local & Removable Storage Only**: No cloud drives, SMB, FTP, or WebDAV in v1.1.0.
 - **ZIP Archives Only**: `.zip` creation and extraction are supported; `.rar`, `.7z`, and `.tar` are not yet supported.
 
 ## Building & Verification

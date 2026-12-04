@@ -10,9 +10,10 @@ import com.zaswix.dualfiles.data.OperationManager
 import com.zaswix.dualfiles.data.PersistedAppPrefs
 import com.zaswix.dualfiles.data.PersistedPanePrefs
 import com.zaswix.dualfiles.data.UserPreferencesStore
-import com.zaswix.dualfiles.model.CategoryStorageStat
+import com.zaswix.dualfiles.data.ShizukuFs
 import com.zaswix.dualfiles.model.ConflictDecision
 import com.zaswix.dualfiles.model.ConflictPrompt
+import com.zaswix.dualfiles.model.CategoryScope
 import com.zaswix.dualfiles.model.DropActionMode
 import com.zaswix.dualfiles.model.FileCategory
 import com.zaswix.dualfiles.model.FileDetailsInfo
@@ -66,8 +67,6 @@ data class DualFileUiState(
     val pendingDropRequest: PendingDropRequest? = null,
     val mediaGallerySession: MediaGallerySession? = null,
     val inspectedFileDetails: FileDetailsInfo? = null,
-    val storageStats: List<CategoryStorageStat> = emptyList(),
-    val isStorageSheetVisible: Boolean = false,
     val isTransferLogVisible: Boolean = false,
     val activeOperations: List<OperationProgress> = emptyList(),
     val busyPaths: Set<String> = emptySet(),
@@ -86,6 +85,7 @@ private data class PaneListingParams(
     val rootTitle: String,
     val sortOption: SortOption,
     val categoryFilter: FileCategory?,
+    val categoryScope: CategoryScope,
     val showHidden: Boolean,
     val searchQuery: String,
     val safTreeUri: String?,
@@ -116,6 +116,14 @@ class DualFileViewModel(application: Application) : AndroidViewModel(application
     private val pendingCountPaths = mutableSetOf<String>()
 
     init {
+        // Optional Shizuku bridge: never asks for permission by itself.
+        ShizukuFs.init(application.applicationContext)
+        viewModelScope.launch {
+            ShizukuFs.state.collect { shizukuState ->
+                // As soon as Shizuku is usable, protected folders that failed before can load.
+                if (shizukuState == ShizukuFs.State.READY) refreshBothPanes()
+            }
+        }
         startPaneListingPipeline(PaneId.LEFT, leftRefreshTick)
         startPaneListingPipeline(PaneId.RIGHT, rightRefreshTick)
         startDirectoryWatcher(PaneId.LEFT)
@@ -125,8 +133,10 @@ class DualFileViewModel(application: Application) : AndroidViewModel(application
             initializeWorkspaces()
             val interrupted = operationManager.recoverInterruptedOperations()
             if (interrupted.isNotEmpty()) {
+                val restored = interrupted.any { it.contains("restored") }
                 postMessage(
-                    "Cleaned up ${interrupted.size} interrupted operation(s) from previous session"
+                    "Cleaned up ${interrupted.size} interrupted operation(s) from previous session" +
+                        if (restored) ". Your original files were restored." else ""
                 )
             }
             repository.purgeOldTrash(30)
@@ -144,6 +154,7 @@ class DualFileViewModel(application: Application) : AndroidViewModel(application
                     rootTitle = pane.rootTitle,
                     sortOption = pane.sortOption,
                     categoryFilter = pane.categoryFilter,
+                    categoryScope = pane.categoryScope,
                     showHidden = pane.showHidden,
                     searchQuery = pane.searchQuery,
                     safTreeUri = pane.safTreeUri,
@@ -174,7 +185,18 @@ class DualFileViewModel(application: Application) : AndroidViewModel(application
 
                     val countsSnapshot = synchronized(childCountCacheLock) { childCountCache.toMap() }
                     val listingResult = withContext(Dispatchers.IO) {
-                        if (params.safTreeUri != null) {
+                        if (params.categoryFilter != null &&
+                            params.categoryScope == CategoryScope.EVERYWHERE &&
+                            params.safTreeUri == null
+                        ) {
+                            // Category chip = every file of that type on the device, as one flat list.
+                            repository.listCategoryEverywhere(
+                                category = params.categoryFilter,
+                                sortOption = params.sortOption,
+                                searchQuery = params.searchQuery,
+                                showHidden = params.showHidden
+                            )
+                        } else if (params.safTreeUri != null) {
                             repository.listSafTreeChildren(
                                 treeUriString = params.safTreeUri,
                                 sortOption = params.sortOption,
@@ -429,7 +451,36 @@ class DualFileViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun setCategoryFilter(paneId: PaneId, category: FileCategory?) {
-        updatePaneState(paneId) { it.copy(categoryFilter = category) }
+        // A new chip clears the selection: the old selection belongs to a different list.
+        updatePaneState(paneId) { it.copy(categoryFilter = category, selectedPaths = emptySet()) }
+    }
+
+    /** Toggles the open category chip between "Everywhere" and "This folder only". */
+    fun toggleCategoryScope(paneId: PaneId) {
+        updatePaneState(paneId) {
+            it.copy(
+                categoryScope = if (it.categoryScope == CategoryScope.EVERYWHERE) CategoryScope.FOLDER
+                else CategoryScope.EVERYWHERE,
+                selectedPaths = emptySet()
+            )
+        }
+    }
+
+    /** "Show in folder": leaves the category list and opens the file's own folder. */
+    fun showItemInFolder(paneId: PaneId, itemPath: String) {
+        val parent = File(itemPath).parentFile ?: return
+        if (!parent.isDirectory) return
+        setActivePane(paneId)
+        updatePaneState(paneId) { pane ->
+            pane.copy(
+                categoryFilter = null,
+                currentPath = parent.absolutePath,
+                selectedPaths = emptySet(),
+                searchQuery = "",
+                safTreeUri = null
+            )
+        }
+        persistPreferences()
     }
 
     fun setActivePane(paneId: PaneId) {
@@ -438,7 +489,9 @@ class DualFileViewModel(application: Application) : AndroidViewModel(application
 
     fun navigateToDirectory(paneId: PaneId, path: String) {
         val dir = File(path)
-        if (!dir.exists() || !dir.isDirectory) return
+        // Protected folders (Android/data|obb) can look "missing" to the app but are fine via Shizuku.
+        val viaShizuku = ShizukuFs.isReady && ShizukuFs.isRestrictedPath(path)
+        if (!viaShizuku && (!dir.exists() || !dir.isDirectory)) return
         setActivePane(paneId)
         updatePaneState(paneId) { pane ->
             pane.copy(
@@ -970,22 +1023,6 @@ class DualFileViewModel(application: Application) : AndroidViewModel(application
                 postMessage(err.message ?: "Failed to save file.")
             }
         }
-    }
-
-    fun openStorageInsights() {
-        viewModelScope.launch {
-            val stats = repository.computeWorkspaceStorageStats()
-            _uiState.update {
-                it.copy(
-                    storageStats = stats,
-                    isStorageSheetVisible = true
-                )
-            }
-        }
-    }
-
-    fun closeStorageInsights() {
-        _uiState.update { it.copy(isStorageSheetVisible = false) }
     }
 
     fun setTransferLogVisible(visible: Boolean) {

@@ -1,5 +1,24 @@
 # Changelog
 
+## [1.1.0] - 2026-12-04
+
+### Added
+- Cropped, privacy-safe app screenshots in `docs/screenshots/` and embedded gallery in `README.md`.
+- Category chips (Photo, Video, Audio, PDF, Document, Text, ZIP, APK) list that type from the whole device (MediaStore first, bounded walk as fallback). "Everywhere / This folder" chip switches the scope, "Show in folder" jumps to the parent.
+- Optional Shizuku support for Android/data and Android/obb: browse, copy, move, rename, new folder, Recycle Bin and restore. Never requested automatically; the app stays offline. Limits: Replace and Undo are not offered inside protected folders, progress is per item, no editing/extracting there.
+
+### Data-loss fixes
+- Crash recovery no longer deletes the original file of an interrupted "Replace": `.replace_bak_*` is restored to its name when the new copy never finished.
+- `moveToTrash` keeps the trash copy when the source was only partly removed (it used to delete the only full copy).
+- Saving a text file is atomic (temp file + fsync + rename) and checks free space first.
+- "Replace" now sends the overwritten item to the Recycle Bin instead of deleting it for good.
+- Large files (over 32 MB) are fully hash-verified before a MOVE removes the source.
+- Moving a folder keeps nested symlinks instead of destroying them.
+- One extension table for all categories; `.ts` is video only above 5 MB, otherwise code.
+
+### Removed
+- "Storage & theme" menu item and sheet (it scanned the app's own sandbox, so it always showed 0 B).
+
 ## [1.0.0] - 2026-11-30
 
 ### Added

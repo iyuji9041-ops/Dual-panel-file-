@@ -76,13 +76,16 @@ class OperationJournal(context: Context) {
                 val lines = runCatching { file.readLines(StandardCharsets.UTF_8) }.getOrDefault(emptyList())
                 val title = lines.getOrNull(1)?.takeIf { it.isNotBlank() } ?: "File operation"
                 val partPaths = lines.drop(2)
-                for (rawPath in partPaths) {
+                var restored = 0
+                // Backups ('.replace_bak_') are the user's ORIGINAL files. Restore them first,
+                // then clean the '.part' staging leftovers. Never delete an original blindly.
+                for (rawPath in partPaths.sortedByDescending { it.contains(REPLACE_BAK_MARKER) }) {
                     val part = File(rawPath)
                     if (part.exists() && isPartArtifact(part)) {
-                        part.deleteRecursively()
+                        if (recoverArtifact(part)) restored++
                     }
                 }
-                recoveredTitles.add(title)
+                recoveredTitles.add(if (restored > 0) "$title ($restored original item(s) restored)" else title)
                 file.delete()
             }
             return recoveredTitles
@@ -91,7 +94,34 @@ class OperationJournal(context: Context) {
 
     private fun isPartArtifact(file: File): Boolean {
         val name = file.name
-        return name.endsWith(".part") || name.contains(".replace_bak_")
+        return name.endsWith(".part") || name.startsWith(REPLACE_BAK_MARKER)
+    }
+
+    /**
+     * Recovers one leftover artifact. Returns true if an original file was restored.
+     * Backup name format: ".replace_bak_<8hex>_<originalName>".
+     */
+    private fun recoverArtifact(part: File): Boolean {
+        if (!part.name.startsWith(REPLACE_BAK_MARKER)) {
+            part.deleteRecursively()
+            return false
+        }
+        val originalName = part.name.removePrefix(REPLACE_BAK_MARKER).substringAfter('_', "")
+        val parent = part.parentFile
+        if (originalName.isEmpty() || parent == null) return false // unknown layout: keep it, never delete
+        val dest = File(parent, originalName)
+        return if (!dest.exists()) {
+            // The replacement never finished: put the original back.
+            part.renameTo(dest)
+        } else {
+            // The new file is already in place; only the leftover backup remains.
+            part.deleteRecursively()
+            false
+        }
+    }
+
+    private companion object {
+        const val REPLACE_BAK_MARKER = ".replace_bak_"
     }
 
     private fun writeEntryAtomically(entry: JournalEntry) {

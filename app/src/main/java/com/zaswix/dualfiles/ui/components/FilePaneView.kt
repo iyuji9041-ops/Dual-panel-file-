@@ -94,7 +94,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -125,6 +128,8 @@ import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.TextSnippet
 import androidx.compose.material3.FilterChip
+import com.zaswix.dualfiles.data.ShizukuFs
+import com.zaswix.dualfiles.model.CategoryScope
 import com.zaswix.dualfiles.model.FileCategory
 import com.zaswix.dualfiles.ui.theme.CategoryAudioTone
 import com.zaswix.dualfiles.ui.theme.CategoryPdfTone
@@ -230,6 +235,8 @@ fun FilePaneView(
     onRequestRenameItem: (FileItem) -> Unit,
     onRequestDeleteItems: (Collection<String>) -> Unit,
     onCategoryFilterChange: (FileCategory?) -> Unit,
+    onCategoryScopeToggle: () -> Unit = {},
+    onShowInFolder: (FileItem) -> Unit = {},
     onRequestCompressItems: (List<String>) -> Unit,
     onRequestExtractZip: (FileItem, Boolean) -> Unit,
     onTransferSelectedToOpposite: (DropActionMode) -> Unit,
@@ -241,6 +248,9 @@ fun FilePaneView(
     modifier: Modifier = Modifier
 ) {
     val paneId = paneState.paneId
+    // True while a category chip shows files from the whole device instead of the open folder.
+    val categoryEverywhere = paneState.categoryFilter != null &&
+        paneState.categoryScope == CategoryScope.EVERYWHERE
     val haptics = LocalHapticFeedback.current
     var showSearchField by remember { mutableStateOf(false) }
     var showRootDropdown by remember { mutableStateOf(false) }
@@ -849,7 +859,9 @@ fun FilePaneView(
             // 4. File List or Grid Content
             CategoryFilterRow(
                 selected = paneState.categoryFilter,
-                onSelect = onCategoryFilterChange
+                everywhere = categoryEverywhere,
+                onSelect = onCategoryFilterChange,
+                onToggleScope = onCategoryScopeToggle
             )
 
             PullToRefreshBox(
@@ -906,6 +918,19 @@ fun FilePaneView(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+                    }
+                } else if (paneState.items.isEmpty() && paneState.categoryFilter != null) {
+                    // A category chip is active but nothing matches: say so instead of "empty folder".
+                    Box(
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (paneState.isLoading) "Searching…"
+                            else "No ${paneState.categoryFilter.label.lowercase()} files found",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 } else if (paneState.items.isEmpty()) {
                     EmptyPaneState(
@@ -981,7 +1006,9 @@ fun FilePaneView(
                                 onCompressZip = { onRequestCompressItems(listOf(item.path)) },
                                 onExtractZipHere = { onRequestExtractZip(item, false) },
                                 onExtractZipOpposite = { onRequestExtractZip(item, true) },
-                                onDelete = { onRequestDeleteItems(listOf(item.path)) }
+                                onDelete = { onRequestDeleteItems(listOf(item.path)) },
+                                parentLabel = if (categoryEverywhere) File(item.path).parentFile?.name else null,
+                                onShowInFolder = if (categoryEverywhere) ({ onShowInFolder(item) }) else null
                             )
                         }
                     }
@@ -1046,7 +1073,8 @@ fun FilePaneView(
                                 },
                                 onCopyToOpposite = {
                                     onTransferSingleToOpposite(item, DropActionMode.COPY)
-                                }
+                                },
+                                onShowInFolder = if (categoryEverywhere) ({ onShowInFolder(item) }) else null
                             )
                         }
                     }
@@ -1084,7 +1112,9 @@ private fun FileListRowItem(
     onCompressZip: () -> Unit,
     onExtractZipHere: () -> Unit,
     onExtractZipOpposite: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    parentLabel: String? = null,
+    onShowInFolder: (() -> Unit)? = null
 ) {
     val haptics = LocalHapticFeedback.current
     var handlePositionInRoot by remember { mutableStateOf(Offset.Zero) }
@@ -1206,7 +1236,11 @@ private fun FileListRowItem(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = if (isHoveredAsDropFolder) "Drop inside" else "${item.formattedSize()} • ${item.formattedDate()}",
+                    text = if (isHoveredAsDropFolder) "Drop inside" else buildString {
+                        // In the category view, tell the user which folder the file lives in.
+                        if (parentLabel != null) append(parentLabel).append(" • ")
+                        append(item.formattedSize()).append(" • ").append(item.formattedDate())
+                    },
                     fontSize = 10.sp,
                     lineHeight = 12.sp,
                     color = if (isHoveredAsDropFolder) MaterialTheme.colorScheme.primary
@@ -1236,6 +1270,16 @@ private fun FileListRowItem(
                     expanded = showItemMenu,
                     onDismissRequest = { showItemMenu = false }
                 ) {
+                    if (onShowInFolder != null) {
+                        DropdownMenuItem(
+                            text = { Text("Show in folder") },
+                            leadingIcon = { Icon(Icons.Default.FolderOpen, contentDescription = null) },
+                            onClick = {
+                                showItemMenu = false
+                                onShowInFolder()
+                            }
+                        )
+                    }
                     if (item.isPhoto || item.isVideo) {
                         DropdownMenuItem(
                             text = { Text(if (item.isVideo) "Play Video" else "View in Gallery") },
@@ -1418,7 +1462,8 @@ private fun FileGridCardItem(
     onToggleSelect: () -> Unit,
     onStartDrag: (Offset) -> Unit,
     onMoveToOpposite: () -> Unit,
-    onCopyToOpposite: () -> Unit
+    onCopyToOpposite: () -> Unit,
+    onShowInFolder: (() -> Unit)? = null
 ) {
     val haptics = LocalHapticFeedback.current
     var handlePositionInRoot by remember { mutableStateOf(Offset.Zero) }
@@ -1614,6 +1659,13 @@ private fun FileGridCardItem(
                         expanded = showGridMenu,
                         onDismissRequest = { showGridMenu = false }
                     ) {
+                        if (onShowInFolder != null) {
+                            DropdownMenuItem(
+                                text = { Text("Show in folder") },
+                                leadingIcon = { Icon(Icons.Default.FolderOpen, contentDescription = null) },
+                                onClick = { showGridMenu = false; onShowInFolder() }
+                            )
+                        }
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.action_copy_to_pane, paneId.opposite().title)) },
                             enabled = !isBusy,
@@ -1689,6 +1741,72 @@ private fun RestrictedFolderState(
                 }
             }
         }
+        if (isAndroidRestricted) {
+            Spacer(modifier = Modifier.height(14.dp))
+            ShizukuAccessCard()
+        }
+    }
+}
+
+/**
+ * Optional full access to Android/data and Android/obb through Shizuku.
+ * The app never asks for it by itself: the user taps the button.
+ */
+@Composable
+private fun ShizukuAccessCard() {
+    val context = LocalContext.current
+    val state by ShizukuFs.state.collectAsState()
+    val (text, buttonLabel, action) = when (state) {
+        ShizukuFs.State.NOT_INSTALLED -> Triple(
+            "Shizuku is not installed. With Shizuku this app can open, copy, move and delete inside Android/data and Android/obb.",
+            "Get Shizuku"
+        ) {
+            runCatching {
+                context.startActivity(
+                    Intent(Intent.ACTION_VIEW, Uri.parse("https://shizuku.rikka.app/download/"))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }
+            Unit
+        }
+        ShizukuFs.State.NOT_RUNNING -> Triple(
+            "Shizuku is installed but not running. Start it (Wireless debugging or root), then come back.",
+            "Open Shizuku"
+        ) {
+            context.packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")
+                ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                ?.let { runCatching { context.startActivity(it) } }
+            Unit
+        }
+        ShizukuFs.State.NEEDS_PERMISSION -> Triple(
+            "Shizuku is running. Allow this app to use it for protected folders.",
+            "Allow Shizuku access"
+        ) { ShizukuFs.requestAccess() }
+        ShizukuFs.State.CONNECTING -> Triple("Connecting to Shizuku…", "") { }
+        ShizukuFs.State.READY -> Triple(
+            "Shizuku is connected, but this folder could not be read. Pull down to refresh.",
+            ""
+        ) { }
+    }
+    Column(
+        modifier = Modifier.testTag("shizuku_access_card"),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        if (buttonLabel.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Button(onClick = { action() }) { Text(buttonLabel) }
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = "Needs Shizuku to be started again after a reboot. /data/data stays off-limits without root.",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 
@@ -1925,11 +2043,17 @@ private fun ParentFolderDropRow(
 }
 
 
-/** Quick type filter: All / Photos / Videos / Audio / PDF / Documents / Text / ZIP / APK. */
+/**
+ * Quick type filter: All / Photo / Video / Audio / PDF / Document / Text / ZIP / APK.
+ * A chip shows that type from the WHOLE device by default; the first chip toggles
+ * between "Everywhere" and "This folder" while a type is selected.
+ */
 @Composable
 private fun CategoryFilterRow(
     selected: FileCategory?,
-    onSelect: (FileCategory?) -> Unit
+    everywhere: Boolean,
+    onSelect: (FileCategory?) -> Unit,
+    onToggleScope: () -> Unit
 ) {
     val options = listOf<FileCategory?>(
         null, FileCategory.IMAGE, FileCategory.VIDEO, FileCategory.AUDIO, FileCategory.PDF,
@@ -1940,6 +2064,21 @@ private fun CategoryFilterRow(
         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
+        if (selected != null) {
+            item(key = "scope_toggle") {
+                FilterChip(
+                    modifier = Modifier.height(28.dp),
+                    selected = everywhere,
+                    onClick = onToggleScope,
+                    label = {
+                        Text(
+                            text = if (everywhere) "Everywhere" else "This folder",
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
+                )
+            }
+        }
         items(options) { category ->
             FilterChip(
                 modifier = Modifier.height(28.dp),

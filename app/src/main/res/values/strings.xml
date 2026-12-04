@@ -18,7 +18,6 @@
     <string name="action_top_bottom_panes">Top / bottom panes</string>
     <string name="action_side_by_side_panes">Side-by-side panes</string>
     <string name="action_recycle_bin">Recycle bin</string>
-    <string name="action_storage_theme">Storage &amp; theme</string>
     <string name="action_light_theme">Light theme</string>
     <string name="action_dark_theme">Dark theme</string>
 

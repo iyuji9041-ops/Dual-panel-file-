@@ -57,7 +57,6 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.PieChart
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.SyncAlt
@@ -121,7 +120,6 @@ import com.zaswix.dualfiles.ui.components.OperationDetailsDialog
 import com.zaswix.dualfiles.ui.components.OperationProgressCard
 import com.zaswix.dualfiles.ui.components.RecycleBinDialog
 import com.zaswix.dualfiles.ui.components.RenameItemDialog
-import com.zaswix.dualfiles.ui.components.StorageInsightsModalSheet
 import com.zaswix.dualfiles.ui.components.TransferHistoryModalSheet
 import com.zaswix.dualfiles.ui.components.rememberDualPaneDragDropState
 import com.zaswix.dualfiles.viewmodel.DualFileViewModel
@@ -288,7 +286,6 @@ fun DualFileManagerScreen(
                     },
                     onToggleSplitOrientation = viewModel::toggleSplitOrientation,
                     onOpenTransferLog = { viewModel.setTransferLogVisible(true) },
-                    onOpenStorageInsights = viewModel::openStorageInsights,
                     onOpenRecycleBin = {
                         viewModel.refreshTrash()
                         showRecycleBin = true
@@ -390,6 +387,8 @@ fun DualFileManagerScreen(
                                 onRequestRenameItem = { renameTargetItem = it },
                                 onRequestDeleteItems = { viewModel.deleteItemsInPane(PaneId.LEFT, it) },
                                 onCategoryFilterChange = { viewModel.setCategoryFilter(PaneId.LEFT, it) },
+                                onCategoryScopeToggle = { viewModel.toggleCategoryScope(PaneId.LEFT) },
+                                onShowInFolder = { viewModel.showItemInFolder(PaneId.LEFT, it.path) },
                                 onRequestCompressItems = { paths ->
                                     compressTarget = PaneId.LEFT to paths
                                 },
@@ -474,6 +473,8 @@ fun DualFileManagerScreen(
                                 onRequestRenameItem = { renameTargetItem = it },
                                 onRequestDeleteItems = { viewModel.deleteItemsInPane(PaneId.RIGHT, it) },
                                 onCategoryFilterChange = { viewModel.setCategoryFilter(PaneId.RIGHT, it) },
+                                onCategoryScopeToggle = { viewModel.toggleCategoryScope(PaneId.RIGHT) },
+                                onShowInFolder = { viewModel.showItemInFolder(PaneId.RIGHT, it.path) },
                                 onRequestCompressItems = { paths ->
                                     compressTarget = PaneId.RIGHT to paths
                                 },
@@ -543,6 +544,8 @@ fun DualFileManagerScreen(
                                 onRequestRenameItem = { renameTargetItem = it },
                                 onRequestDeleteItems = { viewModel.deleteItemsInPane(PaneId.LEFT, it) },
                                 onCategoryFilterChange = { viewModel.setCategoryFilter(PaneId.LEFT, it) },
+                                onCategoryScopeToggle = { viewModel.toggleCategoryScope(PaneId.LEFT) },
+                                onShowInFolder = { viewModel.showItemInFolder(PaneId.LEFT, it.path) },
                                 onRequestCompressItems = { paths ->
                                     compressTarget = PaneId.LEFT to paths
                                 },
@@ -618,6 +621,8 @@ fun DualFileManagerScreen(
                                 onRequestRenameItem = { renameTargetItem = it },
                                 onRequestDeleteItems = { viewModel.deleteItemsInPane(PaneId.RIGHT, it) },
                                 onCategoryFilterChange = { viewModel.setCategoryFilter(PaneId.RIGHT, it) },
+                                onCategoryScopeToggle = { viewModel.toggleCategoryScope(PaneId.RIGHT) },
+                                onShowInFolder = { viewModel.showItemInFolder(PaneId.RIGHT, it.path) },
                                 onRequestCompressItems = { paths ->
                                     compressTarget = PaneId.RIGHT to paths
                                 },
@@ -743,15 +748,6 @@ fun DualFileManagerScreen(
         )
     }
 
-    if (uiState.isStorageSheetVisible) {
-        StorageInsightsModalSheet(
-            stats = uiState.storageStats,
-            paletteStyle = uiState.paletteStyle,
-            onSelectPalette = viewModel::setPaletteStyle,
-            onDismiss = viewModel::closeStorageInsights
-        )
-    }
-
     if (uiState.isTransferLogVisible) {
         TransferHistoryModalSheet(
             history = uiState.transferHistory,
@@ -823,7 +819,6 @@ private fun DualFilesTopControlBar(
     onQuickAddMedia: () -> Unit,
     onToggleSplitOrientation: () -> Unit,
     onOpenTransferLog: () -> Unit,
-    onOpenStorageInsights: () -> Unit,
     onOpenRecycleBin: () -> Unit,
     onToggleTheme: () -> Unit
 ) {
@@ -931,12 +926,6 @@ private fun DualFilesTopControlBar(
                         leadingIcon = { Icon(Icons.Default.DeleteOutline, contentDescription = null) },
                         onClick = { menuOpen = false; onOpenRecycleBin() },
                         modifier = Modifier.testTag("recycle_bin_button")
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.action_storage_theme)) },
-                        leadingIcon = { Icon(Icons.Default.PieChart, contentDescription = null) },
-                        onClick = { menuOpen = false; onOpenStorageInsights() },
-                        modifier = Modifier.testTag("storage_insights_button")
                     )
                     DropdownMenuItem(
                         text = { Text(if (isDarkTheme) stringResource(R.string.action_light_theme) else stringResource(R.string.action_dark_theme)) },

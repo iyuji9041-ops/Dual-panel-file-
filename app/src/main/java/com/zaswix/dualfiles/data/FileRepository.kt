@@ -8,13 +8,13 @@ import android.os.Environment
 import android.os.StatFs
 import android.os.storage.StorageManager
 import android.provider.DocumentsContract
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.system.Os
 import android.system.OsConstants
 import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
 import com.zaswix.dualfiles.model.BreadcrumbSegment
-import com.zaswix.dualfiles.model.CategoryStorageStat
 import com.zaswix.dualfiles.model.CompressResult
 import com.zaswix.dualfiles.model.ConflictResolution
 import com.zaswix.dualfiles.model.CopiedFileSnapshot
@@ -88,7 +88,36 @@ class FileRepository(
         private const val MAX_SEARCH_DEPTH = 5
         private const val MAX_SEARCH_RESULTS = 500
         private const val MAX_SEARCH_DURATION_MS = 2500L
+        private const val MAX_CATEGORY_RESULTS = 20_000
+        private const val CATEGORY_WALK_MAX_MS = 5_000L
+        private const val CATEGORY_WALK_MAX_DEPTH = 12
         private val ILLEGAL_NAME_CHARS = setOf('/', '\\', ':', '*', '?', '"', '<', '>', '|')
+
+        /** A '.ts' file bigger than this is a video transport stream, smaller is TypeScript source. */
+        private const val TS_VIDEO_MIN_BYTES = 5L * 1024 * 1024
+
+        /** The ONE place that defines which extension belongs to which category. */
+        private val EXTENSIONS_BY_CATEGORY: Map<FileCategory, Set<String>> = mapOf(
+            FileCategory.IMAGE to setOf("jpg", "jpeg", "jfif", "png", "webp", "gif", "bmp", "heic", "heif", "avif", "tif", "tiff", "ico", "svg"),
+            FileCategory.VIDEO to setOf("mp4", "mkv", "webm", "mov", "3gp", "avi", "m4v", "wmv", "flv", "mpg", "mpeg", "ogv"),
+            FileCategory.AUDIO to setOf("mp3", "m4a", "aac", "wav", "flac", "ogg", "oga", "opus", "amr", "wma", "mid", "midi", "ape", "mka"),
+            FileCategory.PDF to setOf("pdf"),
+            FileCategory.TEXT to setOf("txt", "md"),
+            FileCategory.DOCUMENT to setOf("doc", "docx", "rtf", "odt", "xls", "xlsx", "ods", "ppt", "pptx", "odp", "epub"),
+            FileCategory.APK to setOf("apk", "xapk", "apks", "apkm"),
+            FileCategory.CODE to setOf("kt", "java", "py", "js", "ts", "html", "css", "sh", "sql", "xml"),
+            FileCategory.ARCHIVE to setOf("zip", "tar", "gz", "tgz", "bz2", "xz", "zst", "7z", "rar", "iso"),
+            FileCategory.DATA to setOf("json", "csv", "yaml", "yml", "ini", "toml", "log")
+        )
+
+        private val CATEGORY_BY_EXTENSION: Map<String, FileCategory> = buildMap {
+            EXTENSIONS_BY_CATEGORY.forEach { (category, exts) -> exts.forEach { put(it, category) } }
+        }
+
+        /** Extensions of a category (used by the "show everywhere" category view). */
+        fun categoryExtensions(category: FileCategory): Set<String> =
+            (EXTENSIONS_BY_CATEGORY[category] ?: emptySet()) +
+                if (category == FileCategory.VIDEO) setOf("ts") else emptySet()
 
         /**
          * Shared file/folder name validator used across create, rename, import, compress, and extract.
@@ -348,6 +377,12 @@ class FileRepository(
         categoryFilter: FileCategory? = null,
         cachedChildCounts: Map<String, Int> = emptyMap()
     ): ListingResult = withContext(Dispatchers.IO) {
+        // Android/data and Android/obb: the system blocks the app, Shizuku (if enabled) does not.
+        if (ShizukuFs.isReady && ShizukuFs.isRestrictedPath(dirPath)) {
+            return@withContext listViaShizuku(
+                dirPath, sortOption, searchQuery, showHidden, categoryFilter, cachedChildCounts
+            )
+        }
         val dir = File(dirPath)
         if (!dir.exists() || !dir.isDirectory) {
             return@withContext ListingResult.Missing("Folder no longer exists.")
@@ -396,23 +431,304 @@ class FileRepository(
             }
             .toList()
 
-        val comparator = when (sortOption) {
-            SortOption.NAME_ASC -> compareBy<FileItem> { !it.isDirectory }
-                .thenBy(String.CASE_INSENSITIVE_ORDER) { it.name }
-            SortOption.NAME_DESC -> compareBy<FileItem> { !it.isDirectory }
-                .thenByDescending(String.CASE_INSENSITIVE_ORDER) { it.name }
-            SortOption.SIZE_DESC -> compareBy<FileItem> { !it.isDirectory }
-                .thenByDescending { if (it.isDirectory) it.childCount.toLong() else it.sizeBytes }
-                .thenBy(String.CASE_INSENSITIVE_ORDER) { it.name }
-            SortOption.DATE_DESC -> compareBy<FileItem> { !it.isDirectory }
-                .thenByDescending { it.lastModified }
-                .thenBy(String.CASE_INSENSITIVE_ORDER) { it.name }
-            SortOption.TYPE -> compareBy<FileItem> { !it.isDirectory }
-                .thenBy { it.category.ordinal }
-                .thenBy(String.CASE_INSENSITIVE_ORDER) { it.name }
-        }
+        val comparator = comparatorFor(sortOption)
 
         ListingResult.Success(filtered.sortedWith(comparator))
+    }
+
+    // ------------------------------------------------------------------
+    // SHIZUKU (optional): Android/data + Android/obb
+    // ------------------------------------------------------------------
+
+    private fun shizukuEntryToItem(parentPath: String, e: ShizukuFs.Entry, cachedChildCounts: Map<String, Int> = emptyMap()): FileItem {
+        val path = parentPath.trimEnd('/') + "/" + e.name
+        val ext = if (e.isDirectory) "" else e.name.substringAfterLast('.', "").lowercase()
+        return FileItem(
+            path = path,
+            name = e.name,
+            isDirectory = e.isDirectory,
+            sizeBytes = if (e.isDirectory) 0L else e.size,
+            lastModified = e.lastModified,
+            extension = ext,
+            category = if (e.isDirectory) FileCategory.FOLDER else categorizeExtension(ext, e.size),
+            childCount = if (e.isDirectory) cachedChildCounts[path] ?: -1 else -1,
+            permissions = if (e.isDirectory) "drwx------" else "-rw-------",
+            isFavorite = favoritesSet.contains(path)
+        )
+    }
+
+    private fun listViaShizuku(
+        dirPath: String,
+        sortOption: SortOption,
+        searchQuery: String,
+        showHidden: Boolean,
+        categoryFilter: FileCategory?,
+        cachedChildCounts: Map<String, Int>
+    ): ListingResult {
+        val entries = ShizukuFs.list(dirPath)
+            ?: return ListingResult.Unreadable(
+                reason = "Shizuku could not read this folder.",
+                isAndroidRestricted = true
+            )
+        val query = searchQuery.trim()
+        val items = entries.asSequence()
+            .filter { showHidden || !it.name.startsWith(".") }
+            .filter { query.isEmpty() || it.name.contains(query, ignoreCase = true) } // this folder only
+            .map { shizukuEntryToItem(dirPath, it, cachedChildCounts) }
+            .filter { categoryFilter == null || it.isDirectory || it.category == categoryFilter }
+            .toList()
+        return ListingResult.Success(items.sortedWith(comparatorFor(sortOption)))
+    }
+
+    /** Next free "name", "name_1.ext", ... inside a protected folder (checked through Shizuku). */
+    private fun uniqueNameViaShizuku(parentPath: String, name: String): String {
+        val parent = parentPath.trimEnd('/')
+        var candidate = "$parent/$name"
+        if (!ShizukuFs.exists(candidate)) return candidate
+        val dot = name.lastIndexOf('.')
+        val base = if (dot > 0) name.substring(0, dot) else name
+        val ext = if (dot > 0) name.substring(dot) else ""
+        var counter = 1
+        while (ShizukuFs.exists(candidate) && counter < 10_000) {
+            candidate = "$parent/${base}_$counter$ext"
+            counter++
+        }
+        return candidate
+    }
+
+    private fun shizukuFileItem(path: String): FileItem {
+        val file = File(path)
+        val parent = file.parent ?: error("Parent folder missing.")
+        val entry = ShizukuFs.list(parent)?.firstOrNull { it.name == file.name }
+            ?: error("Item not found.")
+        return shizukuEntryToItem(parent, entry)
+    }
+
+    /**
+     * Copy/move where the source or the target is inside Android/data|obb.
+     * The Shizuku service does the staged, verified copy; this function does the bookkeeping.
+     * Limits: Replace is not offered inside protected folders (use Keep both), undo is off,
+     * progress is reported per item.
+     */
+    private suspend fun transferViaShizuku(
+        sourcePaths: List<String>,
+        targetDirPath: String,
+        actionMode: DropActionMode,
+        callbacks: OperationCallbacks
+    ): Result<TransferBatchResult> {
+        val ctx = currentCoroutineContext()
+        val targetDir = targetDirPath.trimEnd('/')
+        val results = mutableListOf<ItemTransferResult>()
+        val movedPairs = mutableListOf<Pair<String, String>>()
+        val itemNames = mutableListOf<String>()
+        var totalBytes = 0L
+        var primarySourceParent = ""
+
+        for (srcPath in sourcePaths.distinct()) {
+            ctx.ensureActive()
+            val srcFile = File(srcPath)
+            val name = srcFile.name
+            if (primarySourceParent.isEmpty()) primarySourceParent = srcFile.parentFile?.name ?: "Storage"
+
+            fun report(status: ItemTransferStatus, reason: String? = null, dest: String? = null) {
+                results.add(ItemTransferResult(srcPath, dest, name, status, reason))
+            }
+
+            if (!ShizukuFs.exists(srcPath)) { report(ItemTransferStatus.FAILED, "Source no longer exists"); continue }
+            if (targetDir == srcPath.trimEnd('/') || targetDir.startsWith(srcPath.trimEnd('/') + "/")) {
+                report(ItemTransferStatus.SKIPPED, "Cannot ${actionMode.name.lowercase()} into itself"); continue
+            }
+            if (actionMode == DropActionMode.MOVE && srcFile.parent?.trimEnd('/') == targetDir) {
+                report(ItemTransferStatus.SKIPPED, "Already in folder"); continue
+            }
+
+            var dest = "$targetDir/$name"
+            if (ShizukuFs.exists(dest)) {
+                when (callbacks.conflictResolver?.invoke(srcFile, File(dest)) ?: ConflictResolution.KEEP_BOTH) {
+                    ConflictResolution.SKIP -> { report(ItemTransferStatus.SKIPPED, "Skipped (already exists)"); continue }
+                    ConflictResolution.REPLACE -> {
+                        report(ItemTransferStatus.FAILED, "Replace is not supported inside protected folders. Use Keep both.")
+                        continue
+                    }
+                    ConflictResolution.KEEP_BOTH -> dest = uniqueNameViaShizuku(targetDir, name)
+                }
+            }
+
+            val bytes = ShizukuFs.sizeOf(srcPath).coerceAtLeast(0L)
+            val srcProtected = ShizukuFs.isRestrictedPath(srcPath)
+            val code = if (actionMode == DropActionMode.MOVE && srcProtected) {
+                ShizukuFs.move(srcPath, dest)
+            } else {
+                ShizukuFs.copy(srcPath, dest)
+            }
+            if (code != ShizukuFs.CODE_OK && code != 6) {
+                report(ItemTransferStatus.FAILED, ShizukuFs.describe(code)); continue
+            }
+            if (code == 6) {
+                report(ItemTransferStatus.FAILED, "Copied to ${File(dest).name}, but could not remove source."); continue
+            }
+            // Source in normal storage: only the app may delete it, and only after the verified copy.
+            if (actionMode == DropActionMode.MOVE && !srcProtected && !deleteMovedSource(srcFile)) {
+                report(ItemTransferStatus.FAILED, "Copied to ${File(dest).name}, but could not remove source."); continue
+            }
+            callbacks.onProgress?.invoke(name, bytes, 1)
+            movedPairs.add(srcPath to dest)
+            itemNames.add(name)
+            totalBytes += bytes
+            report(ItemTransferStatus.DONE, dest = dest)
+        }
+
+        if (results.isEmpty()) return Result.failure(IllegalStateException("No items selected for transfer."))
+        val record = if (movedPairs.isNotEmpty()) {
+            TransferRecord(
+                id = UUID.randomUUID().toString(),
+                actionMode = actionMode,
+                itemNames = itemNames,
+                sourceDir = primarySourceParent,
+                targetDir = File(targetDir).name,
+                movedPairs = movedPairs,
+                totalBytes = totalBytes,
+                canUndo = false // undo would need Shizuku on both sides; keep it honest
+            )
+        } else null
+        return Result.success(
+            TransferBatchResult(record = record, results = results, summaryMessage = formatTransferSummary(actionMode, results))
+        )
+    }
+
+    /** Protected-folder delete = move into this volume's Recycle Bin (same layout as normal items). */
+    private fun moveToTrashViaShizuku(path: String): Boolean {
+        val src = File(path)
+        if (!ShizukuFs.exists(path)) return false
+        val parent = src.parent ?: return false
+        val isDir = ShizukuFs.list(parent)?.firstOrNull { it.name == src.name }?.isDirectory ?: false
+        val entryDir = File(trashRootForPath(src), UUID.randomUUID().toString())
+        if (!entryDir.mkdirs()) return false
+        val trashed = File(entryDir, src.name)
+        return try {
+            writeMetaAtomically(entryDir, path, System.currentTimeMillis(), isDir)
+            val code = ShizukuFs.move(path, trashed.absolutePath)
+            // 0 = moved. 6 = the trash copy is complete but some source files remain: keep the entry.
+            if (code == ShizukuFs.CODE_OK || code == 6) {
+                true
+            } else {
+                if (!trashed.exists()) entryDir.deleteRecursively()
+                false
+            }
+        } catch (t: Throwable) {
+            if (!trashed.exists()) entryDir.deleteRecursively()
+            false
+        }
+    }
+
+    private fun comparatorFor(sortOption: SortOption): Comparator<FileItem> = when (sortOption) {
+        SortOption.NAME_ASC -> compareBy<FileItem> { !it.isDirectory }
+            .thenBy(String.CASE_INSENSITIVE_ORDER) { it.name }
+        SortOption.NAME_DESC -> compareBy<FileItem> { !it.isDirectory }
+            .thenByDescending(String.CASE_INSENSITIVE_ORDER) { it.name }
+        SortOption.SIZE_DESC -> compareBy<FileItem> { !it.isDirectory }
+            .thenByDescending { if (it.isDirectory) it.childCount.toLong() else it.sizeBytes }
+            .thenBy(String.CASE_INSENSITIVE_ORDER) { it.name }
+        SortOption.DATE_DESC -> compareBy<FileItem> { !it.isDirectory }
+            .thenByDescending { it.lastModified }
+            .thenBy(String.CASE_INSENSITIVE_ORDER) { it.name }
+        SortOption.TYPE -> compareBy<FileItem> { !it.isDirectory }
+            .thenBy { it.category.ordinal }
+            .thenBy(String.CASE_INSENSITIVE_ORDER) { it.name }
+    }
+
+    /**
+     * "Everywhere" category view: ALL files of one category (Photo, Video, Audio, ZIP...) from
+     * internal storage and SD card as one flat list, no folders.
+     * MediaStore is used first (instant, no folder walk); a bounded walk is only the fallback.
+     */
+    suspend fun listCategoryEverywhere(
+        category: FileCategory,
+        sortOption: SortOption,
+        searchQuery: String,
+        showHidden: Boolean
+    ): ListingResult = withContext(Dispatchers.IO) {
+        if (category == FileCategory.FOLDER) return@withContext ListingResult.Success(emptyList())
+        val ctx = currentCoroutineContext()
+        val query = searchQuery.trim()
+        val seen = HashSet<String>()
+        val found = ArrayList<FileItem>()
+
+        fun consider(file: File) {
+            if (found.size >= MAX_CATEGORY_RESULTS) return
+            val path = file.absolutePath
+            if (!file.isFile || isExcludedFromCategoryScan(path, showHidden)) return
+            if (query.isNotEmpty() && !file.name.contains(query, ignoreCase = true)) return
+            if (categorizeFile(file) != category) return
+            val canonical = runCatching { file.canonicalPath }.getOrDefault(path)
+            if (!seen.add(canonical)) return
+            found.add(file.toFileItem())
+        }
+
+        val exts = categoryExtensions(category)
+        var mediaStoreWorked = false
+        if (exts.isNotEmpty()) {
+            val nameColumn = MediaStore.Files.FileColumns.DISPLAY_NAME
+            val selection = exts.joinToString(" OR ") { "$nameColumn LIKE ?" }
+            val args = exts.map { "%.$it" }.toTypedArray()
+            mediaStoreWorked = try {
+                @Suppress("DEPRECATION")
+                val dataColumn = MediaStore.Files.FileColumns.DATA
+                context.contentResolver.query(
+                    MediaStore.Files.getContentUri("external"),
+                    arrayOf(dataColumn),
+                    selection,
+                    args,
+                    null
+                )?.use { cursor ->
+                    val idx = cursor.getColumnIndexOrThrow(dataColumn)
+                    while (cursor.moveToNext()) {
+                        ctx.ensureActive()
+                        val path = cursor.getString(idx) ?: continue
+                        consider(File(path))
+                    }
+                    true
+                } ?: false
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                false
+            }
+        }
+
+        if (!mediaStoreWorked) {
+            // Fallback: depth- and time-bounded walk over the real storage volumes only.
+            val roots = buildList {
+                Environment.getExternalStorageDirectory()?.let { add(it) }
+                removableVolumes().forEach { add(it.second) }
+            }
+            val deadline = System.currentTimeMillis() + CATEGORY_WALK_MAX_MS
+            val queue = ArrayDeque<Pair<File, Int>>()
+            roots.forEach { queue.addLast(it to 0) }
+            while (queue.isNotEmpty() && System.currentTimeMillis() < deadline && found.size < MAX_CATEGORY_RESULTS) {
+                ctx.ensureActive()
+                val (dir, depth) = queue.removeFirst()
+                if (isExcludedFromCategoryScan(dir.absolutePath, showHidden)) continue
+                val children = try { dir.listFiles() } catch (_: SecurityException) { null } ?: continue
+                for (child in children) {
+                    if (isSymlink(child)) continue
+                    if (child.isDirectory) {
+                        if (depth < CATEGORY_WALK_MAX_DEPTH) queue.addLast(child to depth + 1)
+                    } else {
+                        consider(child)
+                    }
+                }
+            }
+        }
+
+        ListingResult.Success(found.sortedWith(comparatorFor(sortOption)))
+    }
+
+    /** Hidden folders, other apps' private dirs and our own Recycle Bin never show up in category views. */
+    private fun isExcludedFromCategoryScan(path: String, showHidden: Boolean): Boolean {
+        if (path.contains("/Android/data") || path.contains("/Android/obb") || path.contains(TRASH_DIR_NAME)) return true
+        if (!showHidden && path.split('/').any { it.startsWith(".") && it.length > 1 }) return true
+        return false
     }
 
     private fun searchDirectoryBounded(
@@ -452,6 +768,9 @@ class FileRepository(
     }
 
     suspend fun countDirectChildren(dirPath: String): Int = withContext(Dispatchers.IO) {
+        if (ShizukuFs.isReady && ShizukuFs.isRestrictedPath(dirPath)) {
+            return@withContext ShizukuFs.list(dirPath)?.size ?: -1
+        }
         try {
             File(dirPath).listFiles()?.size ?: -1
         } catch (_: SecurityException) {
@@ -546,12 +865,16 @@ class FileRepository(
     }
 
     fun getStorageSpace(path: String): Pair<Long, Long> {
-        return try {
-            val stat = StatFs(File(path).absolutePath)
+        fun statOf(p: String): Pair<Long, Long>? = try {
+            val stat = StatFs(File(p).absolutePath)
             Pair(stat.availableBytes, stat.totalBytes)
         } catch (_: Exception) {
-            Pair(0L, 0L)
+            null
         }
+        // Protected folders cannot be stat-ed by the app: use the volume root instead.
+        return statOf(path)
+            ?: path.substringBefore("/Android/", "").takeIf { it.isNotEmpty() }?.let(::statOf)
+            ?: Pair(0L, 0L)
     }
 
     suspend fun computePathsWorkEstimate(paths: List<String>): Pair<Long, Int> = withContext(Dispatchers.IO) {
@@ -608,6 +931,11 @@ class FileRepository(
         actionMode: DropActionMode,
         callbacks: OperationCallbacks = OperationCallbacks()
     ): Result<TransferBatchResult> = withContext(Dispatchers.IO) {
+        if (ShizukuFs.isReady &&
+            (ShizukuFs.isRestrictedPath(targetDirPath) || sourcePaths.any { ShizukuFs.isRestrictedPath(it) })
+        ) {
+            return@withContext transferViaShizuku(sourcePaths, targetDirPath, actionMode, callbacks)
+        }
         try {
             val targetDir = File(targetDirPath)
             require(targetDir.exists() && targetDir.isDirectory) {
@@ -748,9 +1076,10 @@ class FileRepository(
                                     finalDest = destinationFile,
                                     snapshots = copiedSnapshots,
                                     replaceExisting = false,
-                                    callbacks = callbacks
+                                    callbacks = callbacks,
+                                    verifyLarge = true
                                 )
-                                if (!deleteRecursivelyChecked(srcFile)) {
+                                if (!deleteMovedSource(srcFile)) {
                                     throw IllegalStateException(
                                         "Copied to ${destinationFile.name}, but could not remove source."
                                     )
@@ -762,10 +1091,11 @@ class FileRepository(
                                 finalDest = destinationFile,
                                 snapshots = copiedSnapshots,
                                 replaceExisting = replaceExisting,
-                                callbacks = callbacks
+                                callbacks = callbacks,
+                                verifyLarge = actionMode == DropActionMode.MOVE
                             )
                             if (actionMode == DropActionMode.MOVE) {
-                                if (!deleteRecursivelyChecked(srcFile)) {
+                                if (!deleteMovedSource(srcFile)) {
                                     throw IllegalStateException(
                                         "Copied to ${destinationFile.name}, but could not remove source."
                                     )
@@ -1012,6 +1342,12 @@ class FileRepository(
         withContext(Dispatchers.IO) {
             runCatching {
                 val validated = validateFileName(folderName.trim())
+                if (ShizukuFs.isReady && ShizukuFs.isRestrictedPath(parentPath)) {
+                    val targetPath = uniqueNameViaShizuku(parentPath, validated)
+                    val code = ShizukuFs.mkdirs(targetPath)
+                    check(code == ShizukuFs.CODE_OK) { "Could not create folder: ${ShizukuFs.describe(code)}" }
+                    return@runCatching shizukuFileItem(targetPath)
+                }
                 val target = resolveDestinationFile(File(parentPath), validated)
                 if (!target.mkdirs()) {
                     throw IllegalStateException("Could not create folder '$validated'.")
@@ -1040,6 +1376,12 @@ class FileRepository(
     suspend fun renameItem(path: String, newName: String): Result<FileItem> =
         withContext(Dispatchers.IO) {
             runCatching {
+                if (ShizukuFs.isReady && ShizukuFs.isRestrictedPath(path)) {
+                    val validatedName = validateFileName(newName)
+                    val code = ShizukuFs.rename(path, validatedName)
+                    check(code == ShizukuFs.CODE_OK) { "Rename failed: ${ShizukuFs.describe(code)}" }
+                    return@runCatching shizukuFileItem(File(File(path).parentFile, validatedName).absolutePath)
+                }
                 val src = File(path)
                 require(src.exists()) { "Item not found." }
                 val parent = src.parentFile ?: error("Parent folder missing.")
@@ -1174,6 +1516,10 @@ class FileRepository(
                 migrateLegacyTrashIfNeeded()
                 var moved = 0
                 for (path in paths) {
+                    if (ShizukuFs.isReady && ShizukuFs.isRestrictedPath(path)) {
+                        if (moveToTrashViaShizuku(path)) moved++
+                        continue
+                    }
                     val src = File(path)
                     if (!src.exists()) continue
                     val targetTrashRoot = trashRootForPath(src)
@@ -1191,7 +1537,14 @@ class FileRepository(
                     if (succeeded) {
                         moved++
                     } else {
-                        entryDir.deleteRecursively()
+                        // Only discard the trash copy when the source is verified intact.
+                        // If the source was partly removed, the trash copy holds the only full data: KEEP it.
+                        val trashed = File(entryDir, src.name)
+                        val trashedBytes = if (trashed.exists()) computeSizeRecursively(trashed) else -1L
+                        val srcIntact = src.exists() && computeSizeRecursively(src) == trashedBytes
+                        if (!trashed.exists() || srcIntact) {
+                            entryDir.deleteRecursively()
+                        }
                     }
                 }
                 moved
@@ -1256,6 +1609,15 @@ class FileRepository(
                 else -> item.isDirectory
             }
             val original = File(originalPath)
+            if (ShizukuFs.isReady && ShizukuFs.isRestrictedPath(originalPath)) {
+                // Original lives in Android/data|obb: put it back through Shizuku.
+                val parentPath = original.parent ?: error("Original folder missing")
+                val destPath = uniqueNameViaShizuku(parentPath, original.name)
+                val code = ShizukuFs.move(item.absolutePath, destPath)
+                check(code == ShizukuFs.CODE_OK) { "Restore failed: ${ShizukuFs.describe(code)}" }
+                dir.deleteRecursively()
+                return@runCatching destPath
+            }
             val parent = original.parentFile ?: error("Original folder missing")
             if (!parent.exists() && !parent.mkdirs()) {
                 error("Could not recreate original folder")
@@ -1754,39 +2116,26 @@ class FileRepository(
             runCatching {
                 val file = File(path)
                 require(file.exists() && file.isFile) { "Target file is not editable." }
-                file.writeText(newContent)
+                val bytes = newContent.toByteArray(StandardCharsets.UTF_8)
+                val parent = file.parentFile ?: error("Parent folder missing.")
+                // Never truncate the original: write a temp file, fsync it, then swap it in.
+                val free = getStorageSpace(parent.absolutePath).first
+                check(free <= 0L || free > bytes.size + ZIP_FREE_SPACE_MARGIN_BYTES) {
+                    "Not enough free space to save. Original file is untouched."
+                }
+                val tmp = File(parent, ".${file.name}.${UUID.randomUUID().toString().take(6)}.part")
+                try {
+                    FileOutputStream(tmp).use { out ->
+                        out.write(bytes)
+                        out.fd.sync()
+                    }
+                    check(tmp.length() == bytes.size.toLong()) { "Write verification failed." }
+                    if (!tmp.renameTo(file)) error("Could not replace the file. Original is untouched.")
+                } finally {
+                    if (tmp.exists()) tmp.delete()
+                }
                 file.toFileItem()
             }
-        }
-
-    suspend fun computeWorkspaceStorageStats(): List<CategoryStorageStat> =
-        withContext(Dispatchers.IO) {
-            val map = mutableMapOf<FileCategory, Pair<Long, Int>>()
-            FileCategory.entries.forEach { cat ->
-                if (cat != FileCategory.FOLDER) map[cat] = 0L to 0
-            }
-
-            listOf(driveADir, driveBDir).forEach { root ->
-                root.walkTopDown().forEach { file ->
-                    if (file.isFile && !file.name.startsWith(".")) {
-                        val cat = categorizeFile(file)
-                        val prev = map[cat] ?: (0L to 0)
-                        map[cat] = (prev.first + file.length()) to (prev.second + 1)
-                    }
-                }
-            }
-
-            val totalBytes = map.values.sumOf { it.first }.coerceAtLeast(1L)
-            map.entries
-                .map { (cat, pair) ->
-                    CategoryStorageStat(
-                        category = cat,
-                        bytes = pair.first,
-                        count = pair.second,
-                        fraction = (pair.first.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
-                    )
-                }
-                .sortedByDescending { it.bytes }
         }
 
     fun toggleFavorite(path: String): Boolean {
@@ -1826,23 +2175,14 @@ class FileRepository(
 
     private fun categorizeFile(file: File): FileCategory {
         if (file.isDirectory) return FileCategory.FOLDER
-        return categorizeExtension(file.extension)
+        return categorizeExtension(file.extension, file.length())
     }
 
-    private fun categorizeExtension(extension: String): FileCategory {
-        return when (extension.lowercase()) {
-            "jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "svg" -> FileCategory.IMAGE
-            "mp4", "mkv", "webm", "mov", "3gp", "avi", "m4v" -> FileCategory.VIDEO
-            "mp3", "m4a", "aac", "wav", "flac", "ogg", "oga", "opus", "amr", "wma", "mid", "midi" -> FileCategory.AUDIO
-            "pdf" -> FileCategory.PDF
-            "txt", "md" -> FileCategory.TEXT
-            "doc", "docx", "rtf", "odt", "xls", "xlsx", "ods", "ppt", "pptx", "odp", "epub" -> FileCategory.DOCUMENT
-            "apk", "xapk", "apks", "apkm" -> FileCategory.APK
-            "kt", "java", "py", "js", "ts", "html", "css", "sh", "sql", "xml" -> FileCategory.CODE
-            "zip", "tar", "gz", "7z", "rar" -> FileCategory.ARCHIVE
-            "json", "csv", "yaml", "yml", "ini", "toml", "log" -> FileCategory.DATA
-            else -> FileCategory.OTHER
-        }
+    private fun categorizeExtension(extension: String, sizeBytes: Long = -1L): FileCategory {
+        val ext = extension.lowercase()
+        // '.ts' is ambiguous: big file = video stream, small file = TypeScript source.
+        if (ext == "ts" && sizeBytes > TS_VIDEO_MIN_BYTES) return FileCategory.VIDEO
+        return CATEGORY_BY_EXTENSION[ext] ?: FileCategory.OTHER
     }
 
     fun resolveMimeType(ext: String): String {
@@ -1931,8 +2271,8 @@ class FileRepository(
         if (isSameVolume(src, dstParent) && src.renameTo(dst)) {
             return
         }
-        copySafelyViaPart(src, dst, mutableListOf())
-        if (!deleteRecursivelyChecked(src)) {
+        copySafelyViaPart(src, dst, mutableListOf(), verifyLarge = true)
+        if (!deleteMovedSource(src)) {
             throw IllegalStateException("Copied '${src.name}' to destination, but could not remove source.")
         }
     }
@@ -1942,7 +2282,8 @@ class FileRepository(
         finalDest: File,
         snapshots: MutableList<CopiedFileSnapshot>,
         replaceExisting: Boolean = false,
-        callbacks: OperationCallbacks = OperationCallbacks()
+        callbacks: OperationCallbacks = OperationCallbacks(),
+        verifyLarge: Boolean = false
     ) {
         val parentDir = finalDest.parentFile ?: error("Destination parent missing.")
         val partTarget = uniquePartFile(parentDir, finalDest.name)
@@ -1951,10 +2292,10 @@ class FileRepository(
         var backupTarget: File? = null
         try {
             if (src.isDirectory) {
-                copyDirectoryToStaging(src, partTarget, "", snapshots, callbacks)
+                copyDirectoryToStaging(src, partTarget, "", snapshots, callbacks, verifyLarge)
                 partTarget.setLastModified(src.lastModified())
             } else {
-                copySingleFileWithVerify(src, partTarget, callbacks.onProgress)
+                copySingleFileWithVerify(src, partTarget, callbacks.onProgress, verifyLarge)
             }
             context.ensureActive()
 
@@ -1978,7 +2319,7 @@ class FileRepository(
             }
             callbacks.onPartFinalized?.invoke(partTarget)
             backupTarget?.let {
-                it.deleteRecursively()
+                stashReplacedOriginal(it, finalDest)
                 callbacks.onPartFinalized?.invoke(it)
             }
         } catch (t: Throwable) {
@@ -1994,12 +2335,35 @@ class FileRepository(
         }
     }
 
+    /**
+     * The original that a "Replace" overwrote is moved into this volume's Recycle Bin so the user
+     * can still restore it. If that fails it is renamed to a visible "(replaced)" copy instead.
+     * It is NEVER deleted here.
+     */
+    private fun stashReplacedOriginal(backup: File, replacedDest: File) {
+        val parent = backup.parentFile ?: return
+        val isDir = backup.isDirectory
+        val entryDir = File(trashRootForPath(backup), UUID.randomUUID().toString())
+        val stashed = runCatching {
+            check(entryDir.mkdirs()) { "no trash dir" }
+            writeMetaAtomically(entryDir, replacedDest.absolutePath, System.currentTimeMillis(), isDir)
+            check(backup.renameTo(File(entryDir, replacedDest.name))) { "rename failed" }
+        }.isSuccess
+        if (!stashed) {
+            entryDir.deleteRecursively()
+            if (backup.exists()) {
+                backup.renameTo(resolveRestoredFile(parent, replacedDest.name, isDir))
+            }
+        }
+    }
+
     private suspend fun copyDirectoryToStaging(
         srcDir: File,
         dstDir: File,
         relativePrefix: String,
         snapshots: MutableList<CopiedFileSnapshot>,
-        callbacks: OperationCallbacks
+        callbacks: OperationCallbacks,
+        verifyLarge: Boolean = false
     ) {
         currentCoroutineContext().ensureActive()
         if (isSymlink(srcDir)) return
@@ -2014,10 +2378,10 @@ class FileRepository(
             val childRel = if (relativePrefix.isEmpty()) child.name else "$relativePrefix/${child.name}"
             val childDst = File(dstDir, child.name)
             if (child.isDirectory) {
-                copyDirectoryToStaging(child, childDst, childRel, snapshots, callbacks)
+                copyDirectoryToStaging(child, childDst, childRel, snapshots, callbacks, verifyLarge)
                 childDst.setLastModified(child.lastModified())
             } else {
-                copySingleFileWithVerify(child, childDst, callbacks.onProgress)
+                copySingleFileWithVerify(child, childDst, callbacks.onProgress, verifyLarge)
                 snapshots.add(
                     CopiedFileSnapshot(
                         relativePath = childRel,
@@ -2032,11 +2396,13 @@ class FileRepository(
     private suspend fun copySingleFileWithVerify(
         srcFile: File,
         dstFile: File,
-        onProgress: ((currentFile: String, bytesDelta: Long, filesDelta: Int) -> Unit)? = null
+        onProgress: ((currentFile: String, bytesDelta: Long, filesDelta: Int) -> Unit)? = null,
+        verifyLarge: Boolean = false
     ) {
         val context = currentCoroutineContext()
         val expectedLength = srcFile.length()
-        val digestSrc = if (expectedLength <= CHECKSUM_VERIFY_MAX_BYTES) {
+        // Small files are always hash-verified; big ones when the source will be deleted (MOVE).
+        val digestSrc = if (expectedLength <= CHECKSUM_VERIFY_MAX_BYTES || verifyLarge) {
             MessageDigest.getInstance("SHA-256")
         } else null
 
@@ -2086,6 +2452,24 @@ class FileRepository(
             }
         }
         return count.coerceAtLeast(1)
+    }
+
+    /**
+     * Removes the source after a verified copy-move. Nested symlinks were NOT copied,
+     * so they are left in place instead of being destroyed together with the folder.
+     */
+    private fun deleteMovedSource(file: File): Boolean {
+        if (!file.exists()) return true
+        if (!file.isDirectory || isSymlink(file)) return file.delete()
+        val children = file.listFiles() ?: return false
+        var ok = true
+        for (child in children) {
+            if (isSymlink(child)) continue
+            if (!deleteMovedSource(child)) ok = false
+        }
+        if (!ok) return false
+        val left = file.listFiles()
+        return if (left == null || left.isEmpty()) file.delete() else left.all { isSymlink(it) }
     }
 
     private fun deleteRecursivelyChecked(file: File): Boolean {

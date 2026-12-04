@@ -72,7 +72,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.zaswix.dualfiles.R
-import com.zaswix.dualfiles.model.CategoryStorageStat
 import com.zaswix.dualfiles.model.ConflictDecision
 import com.zaswix.dualfiles.model.ConflictPrompt
 import com.zaswix.dualfiles.model.ConflictResolution
@@ -88,7 +87,6 @@ import com.zaswix.dualfiles.model.PendingDropRequest
 import com.zaswix.dualfiles.model.TransferRecord
 import com.zaswix.dualfiles.model.formatBytes
 import com.zaswix.dualfiles.ui.theme.JetBrainsMono
-import com.zaswix.dualfiles.ui.theme.MaterialPaletteStyle
 
 /**
  * Frosted Matte "Copy or Move?" Dialog shown immediately when a user drops dragged file(s)
@@ -511,152 +509,6 @@ private fun MetadataRow(label: String, value: String) {
             maxLines = 2,
             overflow = TextOverflow.Ellipsis
         )
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun StorageInsightsModalSheet(
-    stats: List<CategoryStorageStat>,
-    paletteStyle: MaterialPaletteStyle,
-    onSelectPalette: (MaterialPaletteStyle) -> Unit,
-    onDismiss: () -> Unit
-) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column {
-                    Text(
-                        text = "Storage & Frosted AMOLED Theme",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "Real storage category usage & Frosted Matte presets",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                IconButton(onClick = onDismiss) {
-                    Icon(Icons.Default.Close, contentDescription = "Close")
-                }
-            }
-
-            Image(
-                painter = painterResource(id = R.drawable.img_storage_banner_1794969178206),
-                contentDescription = "Storage drives illustration",
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(135.dp)
-                    .clip(RoundedCornerShape(18.dp))
-            )
-
-            // Frosted Matte & AMOLED Theme Selector
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .border(
-                        1.dp,
-                        MaterialTheme.colorScheme.outlineVariant,
-                        RoundedCornerShape(16.dp)
-                    )
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = "Frosted Matte & AMOLED Theme",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    MaterialPaletteStyle.entries.forEach { style ->
-                        FilterChip(
-                            selected = paletteStyle == style,
-                            onClick = { onSelectPalette(style) },
-                            label = { Text(style.label) },
-                            leadingIcon = if (paletteStyle == style) {
-                                { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                            } else null,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                }
-            }
-
-            // Category Breakdown Card
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .border(
-                        1.dp,
-                        MaterialTheme.colorScheme.outlineVariant,
-                        RoundedCornerShape(16.dp)
-                    )
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text(
-                        text = "Storage Usage by Category",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    stats.forEach { stat ->
-                        val catColor = fileCategoryTint(stat.category)
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    text = "${stat.category.label} (${stat.count})",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontWeight = FontWeight.Medium
-                                )
-                                Text(
-                                    text = formatBytes(stat.bytes),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            LinearProgressIndicator(
-                                progress = { stat.fraction.coerceAtLeast(0.03f) },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(6.dp)
-                                    .clip(RoundedCornerShape(3.dp)),
-                                color = catColor,
-                                trackColor = MaterialTheme.colorScheme.surfaceVariant
-                            )
-                        }
-                    }
-                }
-            }
-        }
     }
 }
 

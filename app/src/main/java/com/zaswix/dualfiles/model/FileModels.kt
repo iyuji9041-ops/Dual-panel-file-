@@ -116,6 +116,9 @@ data class BreadcrumbSegment(
     val path: String
 )
 
+/** Where a category chip (Photo, Video...) looks: only the open folder, or the whole storage. */
+enum class CategoryScope { FOLDER, EVERYWHERE }
+
 data class PaneState(
     val paneId: PaneId,
     val currentPath: String = "",
@@ -129,6 +132,7 @@ data class PaneState(
     val searchQuery: String = "",
     val showHidden: Boolean = false,
     val categoryFilter: FileCategory? = null,
+    val categoryScope: CategoryScope = CategoryScope.EVERYWHERE,
     val freeSpaceBytes: Long = 0L,
     val totalSpaceBytes: Long = 0L,
     val isLoading: Boolean = false,
@@ -259,13 +263,6 @@ data class FileDetailsInfo(
     val readableTextContent: String?,
     val isEditableText: Boolean,
     val archiveEntries: List<String> = emptyList()
-)
-
-data class CategoryStorageStat(
-    val category: FileCategory,
-    val bytes: Long,
-    val count: Int,
-    val fraction: Float
 )
 
 data class PendingDropRequest(

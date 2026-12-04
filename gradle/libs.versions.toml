@@ -14,6 +14,7 @@ espressoCore = "3.7.0"
 androidxTestCore = "1.7.0"
 androidxTestRunner = "1.7.0"
 robolectric = "4.18.1"
+shizuku = "13.1.5"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -42,6 +43,8 @@ androidx-espresso-core = { group = "androidx.test.espresso", name = "espresso-co
 androidx-core = { group = "androidx.test", name = "core", version.ref = "androidxTestCore" }
 androidx-runner = { group = "androidx.test", name = "runner", version.ref = "androidxTestRunner" }
 robolectric = { group = "org.robolectric", name = "robolectric", version.ref = "robolectric" }
+shizuku-api = { group = "dev.rikka.shizuku", name = "api", version.ref = "shizuku" }
+shizuku-provider = { group = "dev.rikka.shizuku", name = "provider", version.ref = "shizuku" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
