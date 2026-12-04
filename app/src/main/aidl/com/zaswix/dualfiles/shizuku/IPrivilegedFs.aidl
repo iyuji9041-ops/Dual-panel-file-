@@ -13,14 +13,14 @@ interface IPrivilegedFs {
     void destroy() = 16777114;
 
     /** Records are separated by ASCII 0x1E, fields by ASCII 0x1F: type(D/F), size, lastModified, name. Null on failure. */
-    String list(String dirPath);
+    String list(String dirPath) = 1;
 
-    boolean exists(String path);
-    long sizeOf(String path);
+    boolean exists(String path) = 2;
+    long sizeOf(String path) = 3;
 
-    int copy(String src, String dst);
-    int move(String src, String dst);
-    int delete(String path);
-    int mkdirs(String path);
-    int rename(String path, String newName);
+    int copy(String src, String dst) = 4;
+    int move(String src, String dst) = 5;
+    int delete(String path) = 6;
+    int mkdirs(String path) = 7;
+    int rename(String path, String newName) = 8;
 }
