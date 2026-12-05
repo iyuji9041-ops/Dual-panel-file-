@@ -281,8 +281,8 @@ class PrivilegedFsService() : IPrivilegedFs.Stub() {
         const val CODE_VERIFY = 5
         const val CODE_PARTIAL_SOURCE = 6
 
-        /** /storage/emulated/0/Android/data/<pkg>[/...]  or  /storage/ABCD-1234/Android/obb/<pkg>[/...] */
-        val PACKAGE_DIR_REGEX = Regex("^/storage/[^/]+/(?:\\d+/)?Android/(?:data|obb)/[^/]+(?:/.*)?$")
+        /** /storage/emulated/0/Android/data/<pkg>/<entry...> or /storage/ABCD-1234/Android/obb/<pkg>/<entry...> */
+        val PACKAGE_DIR_REGEX = Regex("^/storage/[^/]+/(?:\\d+/)?Android/(?:data|obb)/[^/]+/.+$")
         val RESTRICTED_ROOT_REGEX = Regex("^/storage/[^/]+/(?:\\d+/)?Android/(?:data|obb)(?:/.*)?$")
         val VOLUME_TRASH_REGEX = Regex("^/storage/[^/]+/(?:\\d+/)?\\.dualfiles_trash/[^/]+(?:/.*)?$")
     }
