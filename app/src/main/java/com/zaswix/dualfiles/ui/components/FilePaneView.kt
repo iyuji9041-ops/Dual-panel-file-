@@ -922,7 +922,7 @@ fun FilePaneView(
                 } else if (paneState.items.isEmpty() && paneState.categoryFilter != null) {
                     // A category chip is active but nothing matches: say so instead of "empty folder".
                     Box(
-                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        modifier = Modifier.fillMaxSize(),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(

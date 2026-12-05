@@ -2,9 +2,9 @@ package com.zaswix.dualfiles.data
 
 import android.content.ComponentName
 import android.content.Context
-import android.content.IBinder
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
+import android.os.IBinder
 import com.zaswix.dualfiles.BuildConfig
 import com.zaswix.dualfiles.shizuku.IPrivilegedFs
 import com.zaswix.dualfiles.shizuku.PrivilegedFsService
