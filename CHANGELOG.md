@@ -16,6 +16,11 @@
 - Moving a folder keeps nested symlinks instead of destroying them.
 - One extension table for all categories; `.ts` is video only above 5 MB, otherwise code.
 
+### Security
+- Scoped `FileProvider` `file_paths.xml` to `storage` volumes (excluding `/data/data`) and blocked `openInExternalSystemViewer` from sharing app-private or `.dualfiles_trash` files.
+- Tightened `PrivilegedFsService` (Shizuku uid 2000) boundaries: `list`/`copy`/`move` require `Android/(data|obb)` involvement, and destructive trash access is restricted strictly to volume-root `.dualfiles_trash/<entry-id>` directories.
+- Validated Recycle Bin `.meta` restore paths in `restoreFromTrash()` against volume roots, traversal segments, and app-private directories.
+
 ### Removed
 - "Storage & theme" menu item and sheet (it scanned the app's own sandbox, so it always showed 0 B).
 

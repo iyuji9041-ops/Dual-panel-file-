@@ -9,6 +9,7 @@ import com.zaswix.dualfiles.model.FileCategory
 import com.zaswix.dualfiles.model.ListingResult
 import com.zaswix.dualfiles.model.OperationKind
 import com.zaswix.dualfiles.model.SortOption
+import com.zaswix.dualfiles.shizuku.PrivilegedFsService
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -132,5 +133,66 @@ class DataSafetyFixesTest {
         assertFalse(ShizukuFs.isRestrictedPath("/storage/emulated/0/Download"))
         assertFalse(ShizukuFs.isRestrictedPath("/storage/emulated/0/Android/media/com.example.app"))
         assertFalse(ShizukuFs.isRestrictedPath("/storage/emulated/0/MyAndroid/data"))
+    }
+
+    // ---- Security hardening tests ----
+
+    @Test
+    fun openInExternalSystemViewer_blocksPrivateAppAndTrashFiles() {
+        val secretFile = File(context.filesDir, "secret_${UUID.randomUUID()}.txt").apply { writeText("secret") }
+        val trashFile = File(tempVolume, ".dualfiles_trash/uuid1/item.txt").apply {
+            parentFile?.mkdirs()
+            writeText("trashed")
+        }
+        try {
+            val privateRes = repo.openInExternalSystemViewer(secretFile.absolutePath)
+            assertTrue("Private app file must be blocked", privateRes.isFailure)
+            assertTrue(privateRes.exceptionOrNull() is SecurityException)
+
+            val trashRes = repo.openInExternalSystemViewer(trashFile.absolutePath)
+            assertTrue("Recycle bin file must be blocked", trashRes.isFailure)
+            assertTrue(trashRes.exceptionOrNull() is SecurityException)
+        } finally {
+            secretFile.delete()
+        }
+    }
+
+    @Test
+    fun restoreFromTrash_blocksTamperedMetaOutsideVolumeOrPrivateDir() = runTest {
+        val trashEntryDir = File(tempVolume, ".dualfiles_trash/tampered_${UUID.randomUUID()}").apply { mkdirs() }
+        File(trashEntryDir, "payload.txt").writeText("data")
+        val evilTarget = File(context.filesDir, "evil_restore.txt").absolutePath
+        File(trashEntryDir, ".meta").writeText("$evilTarget\n${System.currentTimeMillis()}\nFILE")
+
+        val res = repo.restoreFromTrash(trashEntryDir.name)
+        assertTrue("Tampered .meta pointing to private filesDir must fail", res.isFailure)
+        assertTrue(res.exceptionOrNull() is SecurityException)
+
+        // Traversal attempt in .meta must also fail
+        File(trashEntryDir, ".meta").writeText("${tempVolume.absolutePath}/../../outside.txt\n${System.currentTimeMillis()}\nFILE")
+        val travRes = repo.restoreFromTrash(trashEntryDir.name)
+        assertTrue("Tampered .meta with '..' must fail", travRes.isFailure)
+        assertTrue(travRes.exceptionOrNull() is SecurityException)
+    }
+
+    @Test
+    fun privilegedFsService_enforcesStrictAndroidDataObbAndVolumeTrashBoundaries() {
+        val svc = PrivilegedFsService()
+
+        // Listing non-restricted storage paths via Shizuku must be refused
+        assertEquals(null, svc.list("/storage/emulated/0/Download"))
+        assertEquals(null, svc.list("/data/local/tmp"))
+
+        // Copy between two normal /storage paths (neither Android/data|obb) must be refused (CODE_NOT_ALLOWED = 1)
+        assertEquals(1, svc.copy("/storage/emulated/0/Download/a.txt", "/storage/emulated/0/Documents/a.txt"))
+
+        // Arbitrary subfolder named .dualfiles_trash must not pass destructive checks (CODE_NOT_ALLOWED = 1)
+        assertEquals(1, svc.delete("/storage/emulated/0/EvilApp/.dualfiles_trash/uuid/file.txt"))
+        assertEquals(1, svc.mkdirs("/storage/emulated/0/EvilApp/.dualfiles_trash/uuid"))
+        assertEquals(1, svc.rename("/storage/emulated/0/EvilApp/.dualfiles_trash/uuid/a.txt", "b.txt"))
+
+        // Writing straight into Android/data root (not inside a <pkg>) must be refused
+        assertEquals(1, svc.copy("/storage/emulated/0/Download/a.txt", "/storage/emulated/0/Android/data/a.txt"))
+        assertEquals(1, svc.move("/storage/emulated/0/.dualfiles_trash/u1/a.txt", "/storage/emulated/0/Android/data/a.txt"))
     }
 }

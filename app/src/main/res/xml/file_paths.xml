@@ -7,6 +7,6 @@
 <paths>
     <!-- Primary shared external storage for Share / Open with -->
     <external-path name="external_storage" path="." />
-    <!-- Other mounted volumes (SD card, USB OTG) for Share / Open with -->
-    <root-path name="root" path="/" />
+    <!-- Mounted storage volumes (/storage/...) for SD card & USB OTG; excludes /data/data app-private files -->
+    <root-path name="storage_volumes" path="storage" />
 </paths>

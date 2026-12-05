@@ -40,9 +40,22 @@ class DualFilesInstrumentedTest {
     }
 
     @Test
-    fun `fileprovider resolves app sandbox files and repository transfers safely on device`() = runBlocking {
+    fun `fileprovider blocks private files and shares user storage transfers safely on device`() = runBlocking {
         val appContext = InstrumentationRegistry.getInstrumentation().targetContext
-        val tempRoot = File(appContext.cacheDir, "instr_test_${UUID.randomUUID()}").apply { mkdirs() }
+        val privateFile = File(appContext.filesDir, "private_guard_${UUID.randomUUID()}.txt").apply {
+            writeText("secret")
+        }
+        try {
+            val privateUriAttempt = runCatching {
+                FileProvider.getUriForFile(appContext, "${appContext.packageName}.fileprovider", privateFile)
+            }
+            assertTrue("FileProvider must reject app-private filesDir", privateUriAttempt.isFailure)
+        } finally {
+            privateFile.delete()
+        }
+
+        val extBase = appContext.getExternalFilesDir(null) ?: return@runBlocking
+        val tempRoot = File(extBase, "instr_test_${UUID.randomUUID()}").apply { mkdirs() }
         try {
             val repo = FileRepository(appContext, extraVolumeRoots = listOf(tempRoot))
             val srcDir = File(tempRoot, "src").apply { mkdirs() }

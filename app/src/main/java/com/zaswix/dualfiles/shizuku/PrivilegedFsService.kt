@@ -34,6 +34,7 @@ class PrivilegedFsService() : IPrivilegedFs.Stub() {
 
     override fun list(dirPath: String?): String? {
         val dir = canonical(dirPath) ?: return null
+        if (!isRestrictedAndroidPath(dir)) return null
         val kids = runCatching { dir.listFiles() }.getOrNull() ?: return null
         val sb = StringBuilder()
         var count = 0
@@ -64,6 +65,8 @@ class PrivilegedFsService() : IPrivilegedFs.Stub() {
     override fun copy(src: String?, dst: String?): Int {
         val s = canonical(src) ?: return CODE_NOT_ALLOWED
         val d = canonical(dst) ?: return CODE_NOT_ALLOWED
+        if (!isRestrictedAndroidPath(s) && !isRestrictedAndroidPath(d)) return CODE_NOT_ALLOWED
+        if (isRestrictedAndroidPath(d) && !PACKAGE_DIR_REGEX.matches(d.path)) return CODE_NOT_ALLOWED
         if (!s.exists()) return CODE_NOT_FOUND
         if (d.exists()) return CODE_EXISTS
         if (isInside(d, s)) return CODE_NOT_ALLOWED // never copy a folder into itself
@@ -74,6 +77,8 @@ class PrivilegedFsService() : IPrivilegedFs.Stub() {
         val s = canonical(src) ?: return CODE_NOT_ALLOWED
         val d = canonical(dst) ?: return CODE_NOT_ALLOWED
         if (!isDestructiveAllowed(s)) return CODE_NOT_ALLOWED
+        if (!isRestrictedAndroidPath(s) && !isRestrictedAndroidPath(d)) return CODE_NOT_ALLOWED
+        if (isRestrictedAndroidPath(d) && !PACKAGE_DIR_REGEX.matches(d.path)) return CODE_NOT_ALLOWED
         if (!s.exists()) return CODE_NOT_FOUND
         if (d.exists()) return CODE_EXISTS
         if (isInside(d, s)) return CODE_NOT_ALLOWED
@@ -124,11 +129,13 @@ class PrivilegedFsService() : IPrivilegedFs.Stub() {
         return file
     }
 
-    /** Android/data|obb/<package>[/...] or anything inside our own trash folder. */
+    /** Android/data|obb/<package>[/...] or volume-root ".dualfiles_trash/<entry-id>[/...]" only. */
     private fun isDestructiveAllowed(file: File): Boolean {
         val path = file.path
-        return PACKAGE_DIR_REGEX.matches(path) || path.contains("/$TRASH_DIR_NAME/")
+        return PACKAGE_DIR_REGEX.matches(path) || VOLUME_TRASH_REGEX.matches(path)
     }
+
+    private fun isRestrictedAndroidPath(file: File): Boolean = RESTRICTED_ROOT_REGEX.matches(file.path)
 
     private fun isInside(child: File, parent: File): Boolean {
         val p = parent.path.trimEnd('/') + "/"
@@ -276,5 +283,7 @@ class PrivilegedFsService() : IPrivilegedFs.Stub() {
 
         /** /storage/emulated/0/Android/data/<pkg>[/...]  or  /storage/ABCD-1234/Android/obb/<pkg>[/...] */
         val PACKAGE_DIR_REGEX = Regex("^/storage/[^/]+/(?:\\d+/)?Android/(?:data|obb)/[^/]+(?:/.*)?$")
+        val RESTRICTED_ROOT_REGEX = Regex("^/storage/[^/]+/(?:\\d+/)?Android/(?:data|obb)(?:/.*)?$")
+        val VOLUME_TRASH_REGEX = Regex("^/storage/[^/]+/(?:\\d+/)?\\.dualfiles_trash/[^/]+(?:/.*)?$")
     }
 }

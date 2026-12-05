@@ -1603,6 +1603,7 @@ class FileRepository(
             val metaFile = File(dir, META_FILE_NAME)
             val lines = metaFile.takeIf { it.exists() }?.readLines(StandardCharsets.UTF_8).orEmpty()
             val originalPath = lines.getOrNull(0) ?: error("Original location unknown")
+            validateRestoreTarget(originalPath, dir)
             val isDir = when (lines.getOrNull(2)) {
                 "DIR" -> true
                 "FILE" -> false
@@ -1628,6 +1629,56 @@ class FileRepository(
             dir.deleteRecursively()
             dest.absolutePath
         }
+    }
+
+    private fun validateRestoreTarget(originalPath: String, entryDir: File) {
+        if (originalPath.isBlank() || '\u0000' in originalPath) {
+            throw SecurityException("Invalid restore target path.")
+        }
+        val rawSegments = originalPath.split('/', '\\')
+        if (rawSegments.any { it == ".." || it == TRASH_DIR_NAME }) {
+            throw SecurityException("Unsafe restore target path.")
+        }
+        val originalFile = File(originalPath)
+        if (!originalFile.isAbsolute) {
+            throw SecurityException("Restore path must be absolute.")
+        }
+        val origCanonical = runCatching { originalFile.canonicalPath }.getOrNull()
+            ?: throw SecurityException("Invalid restore target path.")
+
+        val trashRoot = entryDir.parentFile
+        val trashVolumeRoot = trashRoot?.parentFile
+        val trashRootCan = trashRoot?.let { runCatching { it.canonicalPath }.getOrNull() }
+        val defaultTrashCan = runCatching { defaultTrashRoot().canonicalPath }.getOrNull()
+        val extraRootsCan = extraVolumeRoots.mapNotNull { runCatching { it.canonicalPath }.getOrNull() }
+        val trashVolCan = trashVolumeRoot?.let { runCatching { it.canonicalPath }.getOrNull() }
+
+        val appPrivateDirs = listOfNotNull(
+            context.dataDir,
+            context.filesDir,
+            context.cacheDir
+        ).mapNotNull { runCatching { it.canonicalPath }.getOrNull() }
+
+        val isExplicitTestRoot = trashVolCan != null && trashVolCan in extraRootsCan
+        if (!isExplicitTestRoot && appPrivateDirs.any { isSameOrUnder(origCanonical, it) }) {
+            throw SecurityException("Cannot restore trash entry into app-private directory.")
+        }
+
+        if (trashRootCan != null && trashRootCan != defaultTrashCan && trashVolCan != null) {
+            if (!isSameOrUnder(origCanonical, trashVolCan)) {
+                throw SecurityException("Restore target escapes source volume root.")
+            }
+        } else {
+            val allowedRoots = knownVolumeRoots().mapNotNull { runCatching { it.canonicalPath }.getOrNull() }
+            if (allowedRoots.none { isSameOrUnder(origCanonical, it) }) {
+                throw SecurityException("Restore target outside recognized storage volumes.")
+            }
+        }
+    }
+
+    private fun isSameOrUnder(candidateCanonical: String, rootCanonical: String): Boolean {
+        if (candidateCanonical == rootCanonical) return true
+        return candidateCanonical.startsWith(canonicalPrefix(rootCanonical))
     }
 
     suspend fun purgeFromTrash(id: String): Boolean = withContext(Dispatchers.IO) {
@@ -2040,6 +2091,18 @@ class FileRepository(
         return runCatching {
             val file = File(path)
             require(file.exists()) { "File not found." }
+            val canonical = runCatching { file.canonicalPath }.getOrNull()
+                ?: throw SecurityException("Invalid file path.")
+            val appPrivateDirs = listOfNotNull(
+                context.dataDir,
+                context.filesDir,
+                context.cacheDir
+            ).mapNotNull { runCatching { it.canonicalPath }.getOrNull() }
+            if (appPrivateDirs.any { isSameOrUnder(canonical, it) } ||
+                canonical.split('/').any { it == TRASH_DIR_NAME }
+            ) {
+                throw SecurityException("Sharing internal app or recycle bin files is not permitted.")
+            }
             val uri = FileProvider.getUriForFile(
                 context,
                 "${context.packageName}.fileprovider",
