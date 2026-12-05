@@ -6,6 +6,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import android.content.Intent
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -22,7 +23,6 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CreateNewFolder
@@ -100,8 +100,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.zaswix.dualfiles.R
+import com.zaswix.dualfiles.ui.theme.LocalPillUiColors
 import com.zaswix.dualfiles.data.OperationManager
 import com.zaswix.dualfiles.model.FileItem
 import com.zaswix.dualfiles.model.ItemTransferStatus
@@ -270,10 +272,10 @@ fun DualFileManagerScreen(
                 }
             },
             topBar = {
-                // MP Manager style: ONE slim bar. Shows the ACTIVE pane's folder + item count.
                 DualFilesTopControlBar(
                     activePath = activePaneState.currentPath,
                     activeRootTitle = activePaneState.rootTitle,
+                    activeDriveBadge = if (uiState.activePane == PaneId.LEFT) "Drive A" else "Drive B",
                     itemCount = activePaneState.items.size,
                     splitOrientation = uiState.splitOrientation,
                     transferCount = uiState.transferHistory.size,
@@ -342,7 +344,11 @@ fun DualFileManagerScreen(
                 val totalHeightPx = with(density) { maxHeight.toPx().coerceAtLeast(1f) }
                 val totalWidthPx = with(density) { maxWidth.toPx().coerceAtLeast(1f) }
 
-                Column(modifier = Modifier.fillMaxSize()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                ) {
                     if (uiState.splitOrientation == SplitOrientation.VERTICAL) {
                         Column(modifier = Modifier.fillMaxSize()) {
                             FilePaneView(
@@ -812,6 +818,7 @@ fun DualFileManagerScreen(
 private fun DualFilesTopControlBar(
     activePath: String,
     activeRootTitle: String,
+    activeDriveBadge: String,
     itemCount: Int,
     splitOrientation: SplitOrientation,
     transferCount: Int,
@@ -824,9 +831,10 @@ private fun DualFilesTopControlBar(
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     val folderName = File(activePath).name.ifBlank { activeRootTitle }
+    val pillColors = LocalPillUiColors.current
 
     Surface(
-        color = MaterialTheme.colorScheme.surface,
+        color = pillColors.canvas,
         modifier = Modifier
             .fillMaxWidth()
             .windowInsetsPadding(
@@ -838,18 +846,39 @@ private fun DualFilesTopControlBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .defaultMinSize(minHeight = 48.dp)
-                .padding(start = 12.dp, end = 4.dp),
+                .defaultMinSize(minHeight = 52.dp)
+                .padding(start = 14.dp, end = 6.dp, top = 2.dp, bottom = 2.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = folderName,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = folderName,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    Surface(
+                        color = pillColors.pill,
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, pillColors.borderSubtle)
+                    ) {
+                        Text(
+                            text = activeDriveBadge,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
+                    }
+                }
                 Text(
                     text = stringResource(R.string.items_count, itemCount),
                     style = MaterialTheme.typography.labelSmall,
@@ -869,17 +898,27 @@ private fun DualFilesTopControlBar(
                     badge = {
                         if (transferCount > 0) {
                             Badge(
-                                containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary
+                                containerColor = pillColors.accent,
+                                contentColor = pillColors.onAccent
                             ) { Text(transferCount.toString()) }
                         }
                     }
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.History,
-                        contentDescription = stringResource(R.string.cd_transfer_history),
-                        tint = MaterialTheme.colorScheme.onSurface
-                    )
+                    Surface(
+                        color = pillColors.pill,
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, pillColors.borderSubtle),
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.History,
+                                contentDescription = stringResource(R.string.cd_transfer_history),
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
                 }
             }
 
@@ -890,13 +929,29 @@ private fun DualFilesTopControlBar(
                         .minimumInteractiveComponentSize()
                         .testTag("top_overflow_button")
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.MoreVert,
-                        contentDescription = stringResource(R.string.cd_more_options),
-                        tint = MaterialTheme.colorScheme.onSurface
-                    )
+                    Surface(
+                        color = pillColors.pill,
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, pillColors.borderSubtle),
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.MoreVert,
+                                contentDescription = stringResource(R.string.cd_more_options),
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
                 }
-                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                DropdownMenu(
+                    expanded = menuOpen,
+                    onDismissRequest = { menuOpen = false },
+                    shape = RoundedCornerShape(24.dp),
+                    containerColor = pillColors.menu,
+                    border = BorderStroke(1.dp, pillColors.borderStrong)
+                ) {
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.action_add_photos_videos)) },
                         leadingIcon = { Icon(Icons.Default.PhotoLibrary, contentDescription = null) },
@@ -920,7 +975,7 @@ private fun DualFilesTopControlBar(
                         onClick = { menuOpen = false; onToggleSplitOrientation() },
                         modifier = Modifier.testTag("toggle_split_orientation_button")
                     )
-                    HorizontalDivider()
+                    HorizontalDivider(color = pillColors.borderSubtle)
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.action_recycle_bin)) },
                         leadingIcon = { Icon(Icons.Default.DeleteOutline, contentDescription = null) },
@@ -962,9 +1017,9 @@ private fun DualBottomActionBar(
     onSwap: () -> Unit
 ) {
     var addMenuOpen by remember { mutableStateOf(false) }
+    val pillColors = LocalPillUiColors.current
 
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainer,
+    Box(
         modifier = Modifier
             .fillMaxWidth()
             .windowInsetsPadding(
@@ -972,96 +1027,154 @@ private fun DualBottomActionBar(
                     .union(WindowInsets.displayCutout)
                     .only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
             )
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .defaultMinSize(minHeight = 48.dp),
-            verticalAlignment = Alignment.CenterVertically
+        Surface(
+            color = pillColors.menu,
+            shape = CircleShape,
+            shadowElevation = 8.dp,
+            border = BorderStroke(1.dp, pillColors.borderStrong)
         ) {
-            BottomBarIcon(Icons.Default.ArrowUpward, stringResource(R.string.cd_go_up_pane, activePaneTitle), "bottom_up", onClick = onUp)
-            BottomBarIcon(
-                icon = Icons.AutoMirrored.Filled.DriveFileMove,
-                description = stringResource(R.string.cd_copy_move_other_pane),
-                tag = "bottom_transfer",
-                enabled = transferEnabled,
-                tint = if (activeHasSelection && transferEnabled) MaterialTheme.colorScheme.primary
-                else MaterialTheme.colorScheme.onSurfaceVariant,
-                onClick = onTransfer
-            )
-            Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                IconButton(
-                    onClick = { addMenuOpen = true },
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("bottom_add")
-                ) {
-                    Icon(
-                        Icons.Default.Add,
-                        contentDescription = stringResource(R.string.cd_new_item_pane, activePaneTitle),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+            Row(
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                BottomBarIcon(
+                    icon = Icons.Default.ArrowUpward,
+                    description = stringResource(R.string.cd_go_up_pane, activePaneTitle),
+                    tag = "bottom_up",
+                    onClick = onUp
+                )
+                BottomBarIcon(
+                    icon = Icons.AutoMirrored.Filled.DriveFileMove,
+                    description = stringResource(R.string.cd_copy_move_other_pane),
+                    tag = "bottom_transfer",
+                    enabled = transferEnabled,
+                    highlighted = activeHasSelection && transferEnabled,
+                    onClick = onTransfer
+                )
+                Box(contentAlignment = Alignment.Center) {
+                    IconButton(
+                        onClick = { addMenuOpen = true },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("bottom_add")
+                    ) {
+                        Surface(
+                            color = pillColors.accent,
+                            shape = CircleShape,
+                            shadowElevation = 4.dp,
+                            modifier = Modifier.size(42.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Default.Add,
+                                    contentDescription = stringResource(R.string.cd_new_item_pane, activePaneTitle),
+                                    tint = pillColors.onAccent,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+                    }
+                    DropdownMenu(
+                        expanded = addMenuOpen,
+                        onDismissRequest = { addMenuOpen = false },
+                        shape = RoundedCornerShape(24.dp),
+                        containerColor = pillColors.menu,
+                        border = BorderStroke(1.dp, pillColors.borderStrong)
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.action_new_folder)) },
+                            leadingIcon = { Icon(Icons.Default.CreateNewFolder, contentDescription = null) },
+                            onClick = { addMenuOpen = false; onNewFolder() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.action_new_empty_file)) },
+                            leadingIcon = { Icon(Icons.Default.NoteAdd, contentDescription = null) },
+                            onClick = { addMenuOpen = false; onNewFile() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.action_import_saf)) },
+                            leadingIcon = { Icon(Icons.Default.FileOpen, contentDescription = null) },
+                            onClick = { addMenuOpen = false; onImportFiles() }
+                        )
+                    }
                 }
-                DropdownMenu(expanded = addMenuOpen, onDismissRequest = { addMenuOpen = false }) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.action_new_folder)) },
-                        leadingIcon = { Icon(Icons.Default.CreateNewFolder, contentDescription = null) },
-                        onClick = { addMenuOpen = false; onNewFolder() }
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.action_new_empty_file)) },
-                        leadingIcon = { Icon(Icons.Default.NoteAdd, contentDescription = null) },
-                        onClick = { addMenuOpen = false; onNewFile() }
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.action_import_saf)) },
-                        leadingIcon = { Icon(Icons.Default.FileOpen, contentDescription = null) },
-                        onClick = { addMenuOpen = false; onImportFiles() }
-                    )
-                }
+                BottomBarIcon(
+                    icon = Icons.Default.SyncAlt,
+                    description = stringResource(R.string.cd_mirror_folder),
+                    tag = "bridge_sync_dir",
+                    onClick = onMirror
+                )
+                BottomBarIcon(
+                    icon = Icons.Default.SwapHoriz,
+                    description = stringResource(R.string.cd_swap_panes),
+                    tag = "swap_panes_button",
+                    onClick = onSwap
+                )
             }
-            BottomBarIcon(Icons.Default.SyncAlt, stringResource(R.string.cd_mirror_folder), "bridge_sync_dir", onClick = onMirror)
-            BottomBarIcon(Icons.Default.SwapHoriz, stringResource(R.string.cd_swap_panes), "swap_panes_button", onClick = onSwap)
         }
     }
 }
 
 @Composable
-private fun RowScope.BottomBarIcon(
+private fun BottomBarIcon(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     description: String,
     tag: String,
     enabled: Boolean = true,
-    tint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    highlighted: Boolean = false,
     onClick: () -> Unit
 ) {
-    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
-        IconButton(
-            onClick = onClick,
-            enabled = enabled,
-            modifier = Modifier
-                .minimumInteractiveComponentSize()
-                .testTag(tag)
+    val pillColors = LocalPillUiColors.current
+    IconButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .testTag(tag)
+    ) {
+        Surface(
+            color = if (highlighted) pillColors.accent.copy(alpha = 0.22f) else pillColors.pill,
+            shape = CircleShape,
+            border = BorderStroke(
+                width = 1.dp,
+                color = if (highlighted) pillColors.accent else pillColors.borderSubtle
+            ),
+            modifier = Modifier.size(38.dp)
         ) {
-            Icon(imageVector = icon, contentDescription = description, tint = tint)
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = description,
+                    tint = when {
+                        !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                        highlighted -> pillColors.accent
+                        else -> MaterialTheme.colorScheme.onSurface
+                    },
+                    modifier = Modifier.size(19.dp)
+                )
+            }
         }
     }
 }
 
 /**
- * Thin vertical divider between the two side-by-side panes. Keeps the "drag to resize"
- * feature of the old bridge, but costs ~1dp of layout width (the touch area is wider, 20dp,
- * and overlaps the panes via negative-free wrapper so it is still easy to grab).
+ * Slim vertical divider between the two side-by-side rounded pane capsules.
+ * Drag horizontally to resize; tap to reset 50/50 split.
  */
 @Composable
 private fun PaneSplitDividerVertical(
     onResetSplitRatio: () -> Unit,
     onDragSplitDelta: (Float) -> Unit
 ) {
+    val pillColors = LocalPillUiColors.current
     Box(
         modifier = Modifier
             .fillMaxHeight()
-            .width(10.dp)
+            .width(8.dp)
             .pointerInput(Unit) {
                 detectDragGestures { change, dragAmount ->
                     change.consume()
@@ -1073,9 +1186,10 @@ private fun PaneSplitDividerVertical(
     ) {
         Box(
             modifier = Modifier
-                .fillMaxHeight()
-                .width(1.dp)
-                .background(MaterialTheme.colorScheme.outlineVariant)
+                .width(3.dp)
+                .height(36.dp)
+                .clip(CircleShape)
+                .background(pillColors.borderStrong)
         )
     }
 }
@@ -1090,39 +1204,41 @@ private fun CenterTransferBridgeHorizontal(
     onResetSplitRatio: () -> Unit,
     onDragSplitDelta: (Float) -> Unit
 ) {
+    val pillColors = LocalPillUiColors.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 5.dp),
+            .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center
     ) {
         Surface(
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            color = pillColors.menu,
             shape = CircleShape,
-            modifier = Modifier.border(
-                width = 1.dp,
-                color = MaterialTheme.colorScheme.outlineVariant,
-                shape = CircleShape
-            )
+            shadowElevation = 4.dp,
+            border = BorderStroke(1.dp, pillColors.borderStrong)
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 BridgeChipButton(
                     icon = Icons.Default.ArrowDownward,
                     label = if (leftSelectedCount > 0) "Drop ($leftSelectedCount) to B" else "A → B",
                     highlighted = leftSelectedCount > 0,
+                    iconTint = if (leftSelectedCount > 0) pillColors.onAccent else pillColors.accent,
                     onClick = onTransferAToB,
                     testTag = "bridge_a_to_b"
                 )
 
-                Box(
+                Surface(
+                    color = pillColors.pill,
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, pillColors.borderSubtle),
                     modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .size(26.dp)
+                        .clip(CircleShape)
                         .clickable { onResetSplitRatio() }
                         .pointerInput(Unit) {
                             detectDragGestures { change, dragAmount ->
@@ -1130,21 +1246,22 @@ private fun CenterTransferBridgeHorizontal(
                                 onDragSplitDelta(dragAmount.y)
                             }
                         }
-                        .padding(horizontal = 10.dp, vertical = 2.dp),
-                    contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.DragHandle,
-                        contentDescription = "Drag to resize panes or tap to center",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
-                    )
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Default.DragHandle,
+                            contentDescription = "Drag to resize panes or tap to center",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
                 }
 
                 BridgeChipButton(
                     icon = Icons.Default.ArrowUpward,
                     label = if (rightSelectedCount > 0) "Drop ($rightSelectedCount) to A" else "B → A",
                     highlighted = rightSelectedCount > 0,
+                    iconTint = if (rightSelectedCount > 0) pillColors.onAccent else pillColors.accent,
                     onClick = onTransferBToA,
                     testTag = "bridge_b_to_a"
                 )
@@ -1152,7 +1269,8 @@ private fun CenterTransferBridgeHorizontal(
                 BridgeChipButton(
                     icon = Icons.Default.SyncAlt,
                     label = "Sync Dir",
-                    highlighted = false,
+                    highlighted = true,
+                    iconTint = pillColors.onAccent,
                     onClick = onMirrorActiveToOpposite,
                     testTag = "bridge_sync_dir"
                 )
@@ -1166,40 +1284,38 @@ private fun BridgeChipButton(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
     highlighted: Boolean,
+    iconTint: Color,
     onClick: () -> Unit,
     testTag: String
 ) {
+    val pillColors = LocalPillUiColors.current
     Surface(
-        color = if (highlighted) {
-            MaterialTheme.colorScheme.primary
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerHighest
-        },
-        contentColor = if (highlighted) {
-            MaterialTheme.colorScheme.onPrimary
-        } else {
-            MaterialTheme.colorScheme.onSurfaceVariant
-        },
-        shape = RoundedCornerShape(10.dp),
+        color = if (highlighted) pillColors.accent else pillColors.pill,
+        contentColor = if (highlighted) pillColors.onAccent else MaterialTheme.colorScheme.onSurface,
+        shape = CircleShape,
+        border = if (highlighted) null else BorderStroke(1.dp, pillColors.borderSubtle),
         modifier = Modifier
-            .clip(RoundedCornerShape(10.dp))
+            .clip(CircleShape)
             .clickable { onClick() }
             .testTag(testTag)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                modifier = Modifier.size(14.dp)
+                tint = iconTint,
+                modifier = Modifier.size(13.dp)
             )
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.SemiBold
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                softWrap = false
             )
         }
     }
