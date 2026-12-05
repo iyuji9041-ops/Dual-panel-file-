@@ -730,8 +730,6 @@ fun FilePaneView(
                             }
                         }
                     }
-
-                    HorizontalDivider(color = pillColors.borderSubtle)
                 }
             }
 
@@ -750,10 +748,9 @@ fun FilePaneView(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 6.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                             IconButton(
                                 onClick = onClearSelection,
                                 modifier = Modifier.minimumInteractiveComponentSize()
@@ -769,25 +766,19 @@ fun FilePaneView(
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
+                                softWrap = false,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
 
                         val selectionBusy = OperationManager.pathsOverlap(paneState.selectedPaths, busyPaths)
                         Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .horizontalScroll(rememberScrollState()),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(0.dp)
+                            horizontalArrangement = Arrangement.End
                         ) {
-                            IconButton(
-                                onClick = onSelectAll,
-                                modifier = Modifier.minimumInteractiveComponentSize()
-                            ) {
-                                Icon(
-                                    Icons.Default.SelectAll,
-                                    contentDescription = stringResource(R.string.cd_select_all),
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
                             IconButton(
                                 onClick = { onTransferSelectedToOpposite(DropActionMode.MOVE) },
                                 enabled = !selectionBusy,
@@ -812,6 +803,16 @@ fun FilePaneView(
                                     Icons.Default.ContentCopy,
                                     contentDescription = stringResource(R.string.cd_copy_selected),
                                     modifier = Modifier.size(17.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = onSelectAll,
+                                modifier = Modifier.minimumInteractiveComponentSize()
+                            ) {
+                                Icon(
+                                    Icons.Default.SelectAll,
+                                    contentDescription = stringResource(R.string.cd_select_all),
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
                             IconButton(
@@ -984,8 +985,8 @@ fun FilePaneView(
                         modifier = Modifier
                             .fillMaxSize()
                             .testTag("file_list_${paneId.name.lowercase()}"),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         if (dragDropState.isDragging && parentPath != null) {
                             item(key = "__parent_drop__", contentType = "parent_drop") {
@@ -1214,7 +1215,7 @@ private fun FileListRowItem(
                 .combinedClickable(
                     onClick = onTapItem
                 )
-                .padding(start = 8.dp, end = 2.dp, top = 5.dp, bottom = 5.dp),
+                .padding(start = 8.dp, end = 2.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             // Circular badge: Amber folder / Photo thumb / Bordered file icon / Accent check
@@ -2044,7 +2045,7 @@ private fun StorageFooterStrip(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -2160,7 +2161,7 @@ private fun CategoryFilterRow(
     )
     LazyRow(
         modifier = Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         if (selected != null) {
