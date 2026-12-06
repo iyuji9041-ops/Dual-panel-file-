@@ -5,8 +5,11 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.zaswix.dualfiles.model.DockBehaviorMode
 import com.zaswix.dualfiles.model.SortOption
 import com.zaswix.dualfiles.model.SplitOrientation
 import com.zaswix.dualfiles.model.ViewLayoutMode
@@ -29,9 +32,13 @@ data class PersistedAppPrefs(
     val leftPane: PersistedPanePrefs = PersistedPanePrefs(),
     val rightPane: PersistedPanePrefs = PersistedPanePrefs(),
     val darkThemeOverride: Boolean? = true,
-    val paletteStyle: MaterialPaletteStyle = MaterialPaletteStyle.FROSTED_AMOLED,
+    val paletteStyle: MaterialPaletteStyle = MaterialPaletteStyle.TONAL_SLATE_DARK,
+    val lastDarkPaletteStyle: MaterialPaletteStyle = MaterialPaletteStyle.TONAL_SLATE_DARK,
     val splitOrientation: SplitOrientation = SplitOrientation.HORIZONTAL,
-    val hasUserOverriddenSplit: Boolean = false
+    val hasUserOverriddenSplit: Boolean = false,
+    val dockBehaviorMode: DockBehaviorMode = DockBehaviorMode.FLOAT,
+    val newDownloadSeenCutoffMs: Long = 0L,
+    val dismissedNewDownloadPaths: Set<String> = emptySet()
 )
 
 class UserPreferencesStore(private val context: Context) {
@@ -53,13 +60,20 @@ class UserPreferencesStore(private val context: Context) {
 
         val DARK_THEME = stringPreferencesKey("dark_theme_override")
         val PALETTE_STYLE = stringPreferencesKey("palette_style")
+        val LAST_DARK_PALETTE_STYLE = stringPreferencesKey("last_dark_palette_style")
         val SPLIT_ORIENTATION = stringPreferencesKey("split_orientation")
         val HAS_OVERRIDDEN_SPLIT = booleanPreferencesKey("has_overridden_split")
+        val DOCK_BEHAVIOR_MODE = stringPreferencesKey("dock_behavior_mode")
+        val NEW_DOWNLOAD_CUTOFF_MS = longPreferencesKey("new_download_cutoff_ms")
+        val DISMISSED_NEW_DOWNLOAD_PATHS = stringSetPreferencesKey("dismissed_new_download_paths")
     }
 
     suspend fun load(): PersistedAppPrefs {
         return runCatching {
             context.dualFilesDataStore.data.map { prefs ->
+                val palette = MaterialPaletteStyle.fromPersisted(prefs[Keys.PALETTE_STYLE])
+                val lastDark = MaterialPaletteStyle.fromPersisted(prefs[Keys.LAST_DARK_PALETTE_STYLE])
+                    .let { if (it.isLight) MaterialPaletteStyle.TONAL_SLATE_DARK else it }
                 PersistedAppPrefs(
                     leftPane = PersistedPanePrefs(
                         currentPath = prefs[Keys.LEFT_PATH],
@@ -81,11 +95,15 @@ class UserPreferencesStore(private val context: Context) {
                         "true" -> true
                         "false" -> false
                         "system" -> null
-                        else -> true
+                        else -> !palette.isLight
                     },
-                    paletteStyle = enumOrDefault(prefs[Keys.PALETTE_STYLE], MaterialPaletteStyle.FROSTED_AMOLED),
+                    paletteStyle = palette,
+                    lastDarkPaletteStyle = lastDark,
                     splitOrientation = enumOrDefault(prefs[Keys.SPLIT_ORIENTATION], SplitOrientation.HORIZONTAL),
-                    hasUserOverriddenSplit = prefs[Keys.HAS_OVERRIDDEN_SPLIT] ?: false
+                    hasUserOverriddenSplit = prefs[Keys.HAS_OVERRIDDEN_SPLIT] ?: false,
+                    dockBehaviorMode = enumOrDefault(prefs[Keys.DOCK_BEHAVIOR_MODE], DockBehaviorMode.FLOAT),
+                    newDownloadSeenCutoffMs = prefs[Keys.NEW_DOWNLOAD_CUTOFF_MS] ?: 0L,
+                    dismissedNewDownloadPaths = prefs[Keys.DISMISSED_NEW_DOWNLOAD_PATHS] ?: emptySet()
                 )
             }.first()
         }.getOrDefault(PersistedAppPrefs())
@@ -114,8 +132,12 @@ class UserPreferencesStore(private val context: Context) {
                     null -> "system"
                 }
                 prefs[Keys.PALETTE_STYLE] = snapshot.paletteStyle.name
+                prefs[Keys.LAST_DARK_PALETTE_STYLE] = snapshot.lastDarkPaletteStyle.name
                 prefs[Keys.SPLIT_ORIENTATION] = snapshot.splitOrientation.name
                 prefs[Keys.HAS_OVERRIDDEN_SPLIT] = snapshot.hasUserOverriddenSplit
+                prefs[Keys.DOCK_BEHAVIOR_MODE] = snapshot.dockBehaviorMode.name
+                prefs[Keys.NEW_DOWNLOAD_CUTOFF_MS] = snapshot.newDownloadSeenCutoffMs
+                prefs[Keys.DISMISSED_NEW_DOWNLOAD_PATHS] = snapshot.dismissedNewDownloadPaths.take(200).toSet()
             }
         }
     }

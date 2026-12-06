@@ -279,6 +279,49 @@ data class MediaGallerySession(
     val initialIndex: Int
 )
 
+enum class DockBehaviorMode(val label: String, val subtitle: String) {
+    FLOAT("Floating Overlay", "Frosted pill floats over panes"),
+    AUTOHIDE("Auto-Hide on Scroll", "Slides away when scrolling down"),
+    DOCKED("Docked Bottom Row", "Fixed navigation bar below panes")
+}
+
+data class RecentDownloadEntry(
+    val filePath: String,
+    val fileName: String,
+    val folderPath: String,
+    val folderName: String,
+    val category: FileCategory,
+    val sizeBytes: Long,
+    val lastModified: Long
+)
+
+data class RecentDownloadsSnapshot(
+    val entries: List<RecentDownloadEntry> = emptyList(),
+    val folderNewCounts: Map<String, Int> = emptyMap(),
+    val newFilePaths: Set<String> = emptySet()
+)
+
+data class ApkPackageMetadata(
+    val appLabel: String? = null,
+    val packageName: String? = null,
+    val versionName: String? = null,
+    val versionCode: Long? = null
+)
+
+data class ApkInstallerApp(
+    val packageName: String,
+    val activityName: String,
+    val displayName: String,
+    val isSystemDefault: Boolean = false
+)
+
+data class ApkInstallPrompt(
+    val item: FileItem,
+    val metadata: ApkPackageMetadata,
+    val installers: List<ApkInstallerApp>,
+    val canRequestPackageInstalls: Boolean
+)
+
 fun formatBytes(bytes: Long): String {
     if (bytes < 1024) return "$bytes B"
     val exp = (ln(bytes.toDouble()) / ln(1024.0)).toInt().coerceAtMost(4)

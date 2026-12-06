@@ -1,5 +1,7 @@
 package com.zaswix.dualfiles.ui.components
 
+import android.content.ComponentName
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -18,21 +20,28 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.filled.Android
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.CreateNewFolder
+import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.InstallMobile
 import androidx.compose.material.icons.filled.NoteAdd
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Unarchive
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.AlertDialog
@@ -41,6 +50,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -61,7 +71,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -71,10 +83,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.core.graphics.drawable.toBitmap
 import com.zaswix.dualfiles.R
+import com.zaswix.dualfiles.model.ApkInstallPrompt
+import com.zaswix.dualfiles.model.ApkInstallerApp
 import com.zaswix.dualfiles.model.ConflictDecision
 import com.zaswix.dualfiles.model.ConflictPrompt
 import com.zaswix.dualfiles.model.ConflictResolution
+import com.zaswix.dualfiles.model.DockBehaviorMode
 import com.zaswix.dualfiles.model.DropActionMode
 import com.zaswix.dualfiles.model.FileDetailsInfo
 import com.zaswix.dualfiles.model.FileItem
@@ -84,9 +100,12 @@ import com.zaswix.dualfiles.model.NewFileTemplate
 import com.zaswix.dualfiles.model.OperationProgress
 import com.zaswix.dualfiles.model.PaneId
 import com.zaswix.dualfiles.model.PendingDropRequest
+import com.zaswix.dualfiles.model.RecentDownloadEntry
 import com.zaswix.dualfiles.model.TransferRecord
 import com.zaswix.dualfiles.model.formatBytes
 import com.zaswix.dualfiles.ui.theme.JetBrainsMono
+import com.zaswix.dualfiles.ui.theme.LocalPillUiColors
+import com.zaswix.dualfiles.ui.theme.MaterialPaletteStyle
 
 /**
  * Frosted Matte "Copy or Move?" Dialog shown immediately when a user drops dragged file(s)
@@ -234,7 +253,8 @@ fun FileInspectorModalSheet(
     onDismiss: () -> Unit,
     onSaveTextContent: (String, String) -> Unit,
     onOpenInExternalApp: (String) -> Unit,
-    onExtractZip: (FileItem, Boolean) -> Unit
+    onExtractZip: (FileItem, Boolean) -> Unit,
+    onInstallApk: ((FileItem) -> Unit)? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var editedText by remember(details.item.path) {
@@ -293,6 +313,19 @@ fun FileInspectorModalSheet(
             }
 
             if (!details.item.isDirectory) {
+                if (details.item.extension.equals("apk", ignoreCase = true) && onInstallApk != null) {
+                    Button(
+                        onClick = {
+                            onDismiss()
+                            onInstallApk(details.item)
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.InstallMobile, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(stringResource(R.string.action_install_apk))
+                    }
+                }
                 FilledTonalButton(
                     onClick = { onOpenInExternalApp(details.item.path) },
                     modifier = Modifier.fillMaxWidth()
@@ -1061,3 +1094,493 @@ fun OperationDetailsDialog(
         }
     )
 }
+
+@Composable
+fun ApkInstallDialog(
+    prompt: ApkInstallPrompt,
+    onLaunchInstaller: (ApkInstallerApp?) -> Unit,
+    onOpenUnknownSourcesSettings: () -> Unit,
+    onInspectDetails: (FileItem) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val pillColors = LocalPillUiColors.current
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = pillColors.menu,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            border = BorderStroke(1.dp, pillColors.borderStrong),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("apk_install_dialog")
+        ) {
+            Column(
+                modifier = Modifier.padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(pillColors.amberBg),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Android,
+                            contentDescription = null,
+                            tint = pillColors.amberFg,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = prompt.metadata.appLabel ?: prompt.item.name,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        val metaLine = buildString {
+                            append(prompt.item.formattedSize())
+                            if (!prompt.metadata.versionName.isNullOrBlank()) {
+                                append(" • v${prompt.metadata.versionName}")
+                            }
+                            if (prompt.metadata.versionCode != null) {
+                                append(" (${prompt.metadata.versionCode})")
+                            }
+                        }
+                        Text(
+                            text = metaLine,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (!prompt.metadata.packageName.isNullOrBlank()) {
+                            Text(
+                                text = prompt.metadata.packageName,
+                                style = TextStyle(fontFamily = JetBrainsMono, fontSize = 11.sp),
+                                color = pillColors.accent,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Default.Close, contentDescription = stringResource(R.string.action_close))
+                    }
+                }
+
+                if (!prompt.canRequestPackageInstalls) {
+                    Surface(
+                        color = pillColors.amberBg,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, pillColors.amberFg.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.apk_permission_required_title),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = pillColors.amberFg
+                            )
+                            Text(
+                                text = stringResource(R.string.apk_permission_required_body),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            FilledTonalButton(
+                                onClick = onOpenUnknownSourcesSettings,
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Icon(Icons.Default.Settings, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(stringResource(R.string.apk_allow_install_button))
+                            }
+                        }
+                    }
+                }
+
+                Text(
+                    text = stringResource(R.string.apk_choose_installer),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                if (prompt.installers.isNotEmpty()) {
+                    LazyColumn(
+                        modifier = Modifier.heightIn(max = 220.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        items(prompt.installers, key = { "${it.packageName}/${it.activityName}" }) { installer ->
+                            val iconBitmap = remember(installer.packageName, installer.activityName) {
+                                runCatching {
+                                    context.packageManager
+                                        .getActivityIcon(ComponentName(installer.packageName, installer.activityName))
+                                        .toBitmap(96, 96)
+                                        .asImageBitmap()
+                                }.getOrNull()
+                            }
+                            Surface(
+                                color = pillColors.pill,
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, pillColors.borderSubtle),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable { onLaunchInstaller(installer) }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    if (iconBitmap != null) {
+                                        Image(
+                                            bitmap = iconBitmap,
+                                            contentDescription = null,
+                                            modifier = Modifier
+                                                .size(30.dp)
+                                                .clip(RoundedCornerShape(8.dp))
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Default.InstallMobile,
+                                            contentDescription = null,
+                                            tint = pillColors.accent,
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = installer.displayName,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = installer.packageName,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                        contentDescription = null,
+                                        tint = pillColors.accent,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Button(
+                    onClick = { onLaunchInstaller(null) },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.InstallMobile, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(stringResource(R.string.apk_system_chooser))
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    TextButton(onClick = {
+                        onDismiss()
+                        onInspectDetails(prompt.item)
+                    }) {
+                        Text(stringResource(R.string.action_file_details))
+                    }
+                    TextButton(onClick = onDismiss) {
+                        Text(stringResource(R.string.action_cancel))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ThemePickerDialog(
+    currentStyle: MaterialPaletteStyle,
+    onSelectStyle: (MaterialPaletteStyle) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val pillColors = LocalPillUiColors.current
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = pillColors.menu,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            border = BorderStroke(1.dp, pillColors.borderStrong),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("theme_picker_dialog")
+        ) {
+            Column(
+                modifier = Modifier.padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Default.Palette, contentDescription = null, tint = pillColors.accent)
+                    Text(
+                        text = stringResource(R.string.themes_picker_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                MaterialPaletteStyle.entries.forEach { style ->
+                    val selected = style == currentStyle
+                    Surface(
+                        color = if (selected) pillColors.accent.copy(alpha = 0.16f) else pillColors.pill,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, if (selected) pillColors.accent else pillColors.borderSubtle),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable {
+                                onSelectStyle(style)
+                                onDismiss()
+                            }
+                            .testTag("theme_option_${style.name.lowercase()}")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .clip(CircleShape)
+                                    .background(style.previewColor)
+                            )
+                            Text(
+                                text = style.label,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = if (style.isLight) "Light" else "Dark",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (selected) {
+                                Icon(
+                                    imageVector = Icons.Default.Check,
+                                    contentDescription = null,
+                                    tint = pillColors.accent,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_close)) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun DockBehaviorDialog(
+    currentMode: DockBehaviorMode,
+    onSelectMode: (DockBehaviorMode) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val pillColors = LocalPillUiColors.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = pillColors.menu,
+        title = { Text(stringResource(R.string.dock_mode_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                DockBehaviorMode.entries.forEach { mode ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                onSelectMode(mode)
+                                onDismiss()
+                            }
+                            .padding(vertical = 6.dp, horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(
+                            selected = mode == currentMode,
+                            onClick = {
+                                onSelectMode(mode)
+                                onDismiss()
+                            }
+                        )
+                        Column(modifier = Modifier.padding(start = 6.dp)) {
+                            Text(
+                                text = mode.label,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = mode.subtitle,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_close)) }
+        }
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun RecentDownloadsModalSheet(
+    entries: List<RecentDownloadEntry>,
+    onJumpToFolder: (RecentDownloadEntry) -> Unit,
+    onOpenOrInstallEntry: (RecentDownloadEntry) -> Unit,
+    onMarkAllSeen: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val pillColors = LocalPillUiColors.current
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = pillColors.menu
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = stringResource(R.string.recent_downloads_title),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
+                )
+                if (entries.isNotEmpty()) {
+                    TextButton(onClick = {
+                        onMarkAllSeen()
+                        onDismiss()
+                    }) {
+                        Icon(Icons.Default.DoneAll, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(stringResource(R.string.recent_downloads_mark_seen))
+                    }
+                }
+            }
+
+            if (entries.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.recent_downloads_empty),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 12.dp)
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier.heightIn(max = 380.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(entries, key = { it.filePath }) { entry ->
+                        Surface(
+                            color = pillColors.pill,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, pillColors.borderSubtle),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable { onOpenOrInstallEntry(entry) }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(pillColors.amberBg),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = fileCategoryIcon(entry.category),
+                                        contentDescription = null,
+                                        tint = fileCategoryTint(entry.category),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = entry.fileName,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "Folder: ${entry.folderName} • ${formatBytes(entry.sizeBytes)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                FilledTonalButton(
+                                    onClick = { onJumpToFolder(entry) },
+                                    shape = CircleShape
+                                ) {
+                                    Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(stringResource(R.string.recent_downloads_open_folder), fontSize = 11.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+

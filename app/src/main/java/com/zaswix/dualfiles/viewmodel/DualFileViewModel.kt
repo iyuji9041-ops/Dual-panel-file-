@@ -5,15 +5,19 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.zaswix.dualfiles.data.DirectoryWatcher
+import com.zaswix.dualfiles.data.FileActions
 import com.zaswix.dualfiles.data.FileRepository
 import com.zaswix.dualfiles.data.OperationManager
 import com.zaswix.dualfiles.data.PersistedAppPrefs
 import com.zaswix.dualfiles.data.PersistedPanePrefs
 import com.zaswix.dualfiles.data.UserPreferencesStore
 import com.zaswix.dualfiles.data.ShizukuFs
+import com.zaswix.dualfiles.model.ApkInstallPrompt
+import com.zaswix.dualfiles.model.ApkInstallerApp
 import com.zaswix.dualfiles.model.ConflictDecision
 import com.zaswix.dualfiles.model.ConflictPrompt
 import com.zaswix.dualfiles.model.CategoryScope
+import com.zaswix.dualfiles.model.DockBehaviorMode
 import com.zaswix.dualfiles.model.DropActionMode
 import com.zaswix.dualfiles.model.FileCategory
 import com.zaswix.dualfiles.model.FileDetailsInfo
@@ -26,6 +30,7 @@ import com.zaswix.dualfiles.model.OperationProgress
 import com.zaswix.dualfiles.model.PaneId
 import com.zaswix.dualfiles.model.PaneState
 import com.zaswix.dualfiles.model.PendingDropRequest
+import com.zaswix.dualfiles.model.RecentDownloadEntry
 import com.zaswix.dualfiles.model.SortOption
 import com.zaswix.dualfiles.model.SplitOrientation
 import com.zaswix.dualfiles.model.StorageRoot
@@ -73,8 +78,16 @@ data class DualFileUiState(
     val activeConflict: ConflictPrompt? = null,
     val lastOperationDetails: List<ItemTransferResult> = emptyList(),
     val isOperationDetailsVisible: Boolean = false,
-    val paletteStyle: MaterialPaletteStyle = MaterialPaletteStyle.FROSTED_AMOLED,
-    val darkThemeOverride: Boolean? = true // Default to Frosted Matte AMOLED Dark
+    val paletteStyle: MaterialPaletteStyle = MaterialPaletteStyle.TONAL_SLATE_DARK,
+    val lastDarkPaletteStyle: MaterialPaletteStyle = MaterialPaletteStyle.TONAL_SLATE_DARK,
+    val darkThemeOverride: Boolean? = true,
+    val dockBehaviorMode: DockBehaviorMode = DockBehaviorMode.FLOAT,
+    val recentDownloads: List<RecentDownloadEntry> = emptyList(),
+    val recentFolderNewCounts: Map<String, Int> = emptyMap(),
+    val recentFilePaths: Set<String> = emptySet(),
+    val newDownloadSeenCutoffMs: Long = 0L,
+    val dismissedNewDownloadPaths: Set<String> = emptySet(),
+    val pendingApkInstall: ApkInstallPrompt? = null
 ) {
     fun pane(id: PaneId): PaneState = if (id == PaneId.LEFT) leftPane else rightPane
 }
@@ -128,9 +141,11 @@ class DualFileViewModel(application: Application) : AndroidViewModel(application
         startPaneListingPipeline(PaneId.RIGHT, rightRefreshTick)
         startDirectoryWatcher(PaneId.LEFT)
         startDirectoryWatcher(PaneId.RIGHT)
+        startDownloadFolderWatchers()
         observeOperationEngine()
         viewModelScope.launch {
             initializeWorkspaces()
+            refreshRecentDownloads()
             val interrupted = operationManager.recoverInterruptedOperations()
             if (interrupted.isNotEmpty()) {
                 val restored = interrupted.any { it.contains("restored") }
@@ -284,8 +299,107 @@ class DualFileViewModel(application: Application) : AndroidViewModel(application
                 }
                 .collect {
                     refreshPane(paneId)
+                    refreshRecentDownloads()
                 }
         }
+    }
+
+    private fun startDownloadFolderWatchers() {
+        viewModelScope.launch {
+            uiState
+                .map { state ->
+                    state.storageRoots
+                        .map { File(it.rootPath, "Download").absolutePath }
+                        .distinct()
+                }
+                .distinctUntilChanged()
+                .flatMapLatest { downloadDirs ->
+                    if (downloadDirs.isEmpty()) {
+                        emptyFlow()
+                    } else {
+                        kotlinx.coroutines.flow.merge(
+                            *downloadDirs.map { DirectoryWatcher.observeDirectory(it, debounceMs = 400L) }.toTypedArray()
+                        )
+                    }
+                }
+                .collect {
+                    refreshRecentDownloads()
+                    refreshPane(PaneId.LEFT)
+                    refreshPane(PaneId.RIGHT)
+                }
+        }
+    }
+
+    fun refreshRecentDownloads() {
+        val snapshotState = _uiState.value
+        val roots = snapshotState.storageRoots.map { it.rootPath }.ifEmpty {
+            listOfNotNull(
+                snapshotState.leftPane.rootPath.takeIf { it.isNotBlank() },
+                snapshotState.rightPane.rootPath.takeIf { it.isNotBlank() }
+            ).distinct()
+        }
+        if (roots.isEmpty()) return
+
+        viewModelScope.launch {
+            val result = repository.scanRecentDownloads(
+                rootPaths = roots,
+                seenCutoffMs = _uiState.value.newDownloadSeenCutoffMs,
+                dismissedPaths = _uiState.value.dismissedNewDownloadPaths
+            )
+            _uiState.update { state ->
+                state.copy(
+                    recentDownloads = result.entries,
+                    recentFolderNewCounts = result.folderNewCounts,
+                    recentFilePaths = result.newFilePaths
+                )
+            }
+        }
+    }
+
+    fun markRecentDownloadSeen(filePath: String) {
+        if (filePath !in _uiState.value.recentFilePaths) return
+        _uiState.update { state ->
+            state.copy(dismissedNewDownloadPaths = state.dismissedNewDownloadPaths + filePath)
+        }
+        persistPreferences()
+        refreshRecentDownloads()
+    }
+
+    fun markAllRecentDownloadsSeen() {
+        val now = System.currentTimeMillis()
+        _uiState.update { state ->
+            state.copy(
+                newDownloadSeenCutoffMs = now,
+                dismissedNewDownloadPaths = emptySet(),
+                recentDownloads = emptyList(),
+                recentFolderNewCounts = emptyMap(),
+                recentFilePaths = emptySet()
+            )
+        }
+        persistPreferences()
+    }
+
+    fun jumpToRecentDownload(paneId: PaneId, entry: RecentDownloadEntry) {
+        val folder = File(entry.folderPath)
+        if (!folder.isDirectory) return
+        setActivePane(paneId)
+        val matchingRoot = _uiState.value.storageRoots.firstOrNull { root ->
+            entry.folderPath == root.rootPath || entry.folderPath.startsWith(
+                if (root.rootPath.endsWith("/")) root.rootPath else root.rootPath + "/"
+            )
+        }
+        updatePaneState(paneId) { pane ->
+            pane.copy(
+                rootPath = matchingRoot?.rootPath ?: pane.rootPath,
+                rootTitle = matchingRoot?.title ?: pane.rootTitle,
+                currentPath = folder.absolutePath,
+                categoryFilter = null,
+                searchQuery = "",
+                selectedPaths = setOf(entry.filePath),
+                safTreeUri = null
+            )
+        }
+        persistPreferences()
     }
 
     private fun observeOperationEngine() {
@@ -404,8 +518,12 @@ class DualFileViewModel(application: Application) : AndroidViewModel(application
                 storageRoots = roots,
                 darkThemeOverride = saved.darkThemeOverride,
                 paletteStyle = saved.paletteStyle,
+                lastDarkPaletteStyle = saved.lastDarkPaletteStyle,
                 splitOrientation = saved.splitOrientation,
                 hasUserOverriddenSplit = saved.hasUserOverriddenSplit,
+                dockBehaviorMode = saved.dockBehaviorMode,
+                newDownloadSeenCutoffMs = saved.newDownloadSeenCutoffMs,
+                dismissedNewDownloadPaths = saved.dismissedNewDownloadPaths,
                 leftPane = state.leftPane.copy(
                     currentPath = leftPath,
                     rootPath = leftRoot,
@@ -433,6 +551,7 @@ class DualFileViewModel(application: Application) : AndroidViewModel(application
     fun refreshBothPanes() {
         refreshPane(PaneId.LEFT)
         refreshPane(PaneId.RIGHT)
+        refreshRecentDownloads()
     }
 
     fun refreshPane(paneId: PaneId) {
@@ -666,8 +785,12 @@ class DualFileViewModel(application: Application) : AndroidViewModel(application
                     ),
                     darkThemeOverride = s.darkThemeOverride,
                     paletteStyle = s.paletteStyle,
+                    lastDarkPaletteStyle = s.lastDarkPaletteStyle,
                     splitOrientation = s.splitOrientation,
-                    hasUserOverriddenSplit = s.hasUserOverriddenSplit
+                    hasUserOverriddenSplit = s.hasUserOverriddenSplit,
+                    dockBehaviorMode = s.dockBehaviorMode,
+                    newDownloadSeenCutoffMs = s.newDownloadSeenCutoffMs,
+                    dismissedNewDownloadPaths = s.dismissedNewDownloadPaths
                 )
             )
         }
@@ -968,10 +1091,14 @@ class DualFileViewModel(application: Application) : AndroidViewModel(application
     /**
      * Opens a file when tapped:
      * - If it's a Photo or Video, opens the full-screen Media Gallery & Video Player (with swipe between all media in the pane).
+     * - If it's an APK, opens the APK Install & Installer Chooser dialog.
      * - Otherwise opens the File Inspector & Text/Code Editor.
      */
     fun openFileOrMedia(paneId: PaneId, item: FileItem) {
-        if (item.isPhoto || item.isVideo) {
+        markRecentDownloadSeen(item.path)
+        if (item.extension.equals("apk", ignoreCase = true)) {
+            requestInstallApk(item)
+        } else if (item.isPhoto || item.isVideo) {
             val paneItems = _uiState.value.pane(paneId).items
             val mediaItems = paneItems.filter { it.isPhoto || it.isVideo }
             val index = mediaItems.indexOfFirst { it.path == item.path }.coerceAtLeast(0)
@@ -987,6 +1114,59 @@ class DualFileViewModel(application: Application) : AndroidViewModel(application
         } else {
             openFileInspector(item)
         }
+    }
+
+    fun requestInstallApk(item: FileItem) {
+        markRecentDownloadSeen(item.path)
+        viewModelScope.launch {
+            val appCtx = getApplication<Application>().applicationContext
+            val (metadata, installers, canInstall) = withContext(Dispatchers.IO) {
+                Triple(
+                    FileActions.readApkMetadata(appCtx, item.path),
+                    FileActions.discoverApkInstallers(appCtx),
+                    FileActions.canRequestPackageInstalls(appCtx)
+                )
+            }
+            _uiState.update {
+                it.copy(
+                    pendingApkInstall = ApkInstallPrompt(
+                        item = item,
+                        metadata = metadata,
+                        installers = installers,
+                        canRequestPackageInstalls = canInstall
+                    )
+                )
+            }
+        }
+    }
+
+    fun refreshApkInstallPromptPermission() {
+        val current = _uiState.value.pendingApkInstall ?: return
+        val appCtx = getApplication<Application>().applicationContext
+        val canInstall = FileActions.canRequestPackageInstalls(appCtx)
+        if (canInstall != current.canRequestPackageInstalls) {
+            _uiState.update {
+                it.copy(pendingApkInstall = current.copy(canRequestPackageInstalls = canInstall))
+            }
+        }
+    }
+
+    fun dismissApkInstall() {
+        _uiState.update { it.copy(pendingApkInstall = null) }
+    }
+
+    fun launchApkInstaller(installer: ApkInstallerApp?) {
+        val prompt = _uiState.value.pendingApkInstall ?: return
+        val appCtx = getApplication<Application>().applicationContext
+        _uiState.update { it.copy(pendingApkInstall = null) }
+        FileActions.launchApkInstaller(appCtx, prompt.item.path, installer).onFailure { err ->
+            postMessage(err.message ?: "Unable to launch package installer.")
+        }
+    }
+
+    fun openUnknownSourcesSettings() {
+        val appCtx = getApplication<Application>().applicationContext
+        FileActions.openUnknownSourcesSettings(appCtx)
     }
 
     fun closeMediaGallery() {
@@ -1029,15 +1209,34 @@ class DualFileViewModel(application: Application) : AndroidViewModel(application
         _uiState.update { it.copy(isTransferLogVisible = visible) }
     }
 
+    fun setDockBehaviorMode(mode: DockBehaviorMode) {
+        _uiState.update { it.copy(dockBehaviorMode = mode) }
+        persistPreferences()
+    }
+
     fun setPaletteStyle(style: MaterialPaletteStyle) {
-        _uiState.update { it.copy(paletteStyle = style) }
+        _uiState.update { state ->
+            state.copy(
+                paletteStyle = style,
+                darkThemeOverride = !style.isLight,
+                lastDarkPaletteStyle = if (!style.isLight) style else state.lastDarkPaletteStyle
+            )
+        }
         persistPreferences()
     }
 
     fun toggleDarkTheme() {
         _uiState.update { state ->
-            val current = state.darkThemeOverride ?: true
-            state.copy(darkThemeOverride = !current)
+            val currentlyLight = state.paletteStyle.isLight
+            val nextStyle = if (currentlyLight) {
+                state.lastDarkPaletteStyle.let { if (it.isLight) MaterialPaletteStyle.TONAL_SLATE_DARK else it }
+            } else {
+                MaterialPaletteStyle.DAYLIGHT_NEUMORPH
+            }
+            state.copy(
+                paletteStyle = nextStyle,
+                darkThemeOverride = !nextStyle.isLight
+            )
         }
         persistPreferences()
     }

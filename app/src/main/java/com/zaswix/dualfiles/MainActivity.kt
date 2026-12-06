@@ -71,7 +71,8 @@ class MainActivity : ComponentActivity() {
             val dualFileViewModel: DualFileViewModel = viewModel()
             val uiState by dualFileViewModel.uiState.collectAsStateWithLifecycle()
             val systemDark = isSystemInDarkTheme()
-            val effectiveDarkTheme = uiState.darkThemeOverride ?: systemDark
+            val effectiveDarkTheme = if (uiState.paletteStyle.isLight) false
+            else uiState.darkThemeOverride ?: systemDark
 
             LaunchedEffect(effectiveDarkTheme) {
                 if (effectiveDarkTheme) {
@@ -95,6 +96,7 @@ class MainActivity : ComponentActivity() {
                 val granted = StoragePermission.hasAllFilesAccess(this@MainActivity)
                 if (granted && !hasAccess) dualFileViewModel.reloadStorageRoots()
                 else if (tick > 0) dualFileViewModel.refreshBothPanes()
+                dualFileViewModel.refreshApkInstallPromptPermission()
                 hasAccess = granted
             }
 

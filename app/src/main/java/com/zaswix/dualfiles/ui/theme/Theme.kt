@@ -1,27 +1,47 @@
 package com.zaswix.dualfiles.ui.theme
 
-import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 
-// Enum constant names preserved for DataStore compatibility.
-enum class MaterialPaletteStyle(val label: String, val forcesAmoledBlack: Boolean) {
-    FROSTED_AMOLED("Pill Dark (Deep)", true),
-    FROSTED_CHARCOAL("Pill Slate", false),
-    AMOLED_SLATE("Pill Dynamic (Wallpaper)", true)
+/**
+ * Six non-neon theme systems modeled after the Floating Dock Prototype.
+ * Legacy v1.x persisted enum names are mapped in [fromPersisted].
+ */
+enum class MaterialPaletteStyle(
+    val label: String,
+    val isLight: Boolean,
+    val forcesAmoledBlack: Boolean = false,
+    val previewColor: Color = Color.Unspecified
+) {
+    TONAL_SLATE_DARK("Tonal Slate Dark", isLight = false, previewColor = SlateAccentDark),
+    FROSTED_OBSIDIAN("Frosted Obsidian", isLight = false, previewColor = ObsidianGlassAccent),
+    DAYLIGHT_NEUMORPH("Daylight Neumorph", isLight = true, previewColor = DaylightNeuAccent),
+    OBSIDIAN_NEUMORPH("Obsidian Neumorph", isLight = false, previewColor = ObsidianNeuAccent),
+    WARM_ESPRESSO("Warm Espresso", isLight = false, previewColor = EspressoAccent),
+    AMOLED_MONOLITH("AMOLED Monolith", isLight = false, forcesAmoledBlack = true, previewColor = AmoledMonoAccent);
+
+    companion object {
+        fun fromPersisted(raw: String?): MaterialPaletteStyle {
+            if (raw.isNullOrBlank()) return TONAL_SLATE_DARK
+            return when (raw) {
+                "FROSTED_AMOLED" -> AMOLED_MONOLITH
+                "FROSTED_CHARCOAL" -> TONAL_SLATE_DARK
+                "AMOLED_SLATE" -> FROSTED_OBSIDIAN
+                else -> entries.firstOrNull { it.name == raw } ?: TONAL_SLATE_DARK
+            }
+        }
+    }
 }
 
 @Immutable
@@ -29,196 +49,310 @@ data class PillUiColors(
     val canvas: Color,
     val pane: Color,
     val pill: Color,
+    val inset: Color,
     val menu: Color,
+    val dockSurface: Color,
+    val dockBtnBg: Color,
     val borderSubtle: Color,
     val borderStrong: Color,
     val accent: Color,
     val onAccent: Color,
     val amberBg: Color,
-    val amberFg: Color
+    val amberFg: Color,
+    val textMuted: Color,
+    val isLightTheme: Boolean = false,
+    val hasAmbientMesh: Boolean = false,
+    val useNeuElevation: Boolean = false
 )
 
-private val DefaultDarkPillColors = PillUiColors(
-    canvas = PillCanvasDark,
-    pane = PillPaneDark,
-    pill = PillSurfaceDark,
-    menu = PillMenuDark,
-    borderSubtle = PillBorderSubtleDark,
-    borderStrong = PillBorderStrongDark,
-    accent = PillAccentDark,
-    onAccent = PillOnAccentDark,
-    amberBg = PillAmberBgDark,
-    amberFg = PillAmberFgDark
+private val SlateDarkPillColors = PillUiColors(
+    canvas = SlateCanvasDark,
+    pane = SlatePaneDark,
+    pill = SlateCardDark,
+    inset = SlateInsetDark,
+    menu = SlateCardHoverDark,
+    dockSurface = SlateDockSurfaceDark,
+    dockBtnBg = SlateDockBtnDark,
+    borderSubtle = SlateBorderSubtleDark,
+    borderStrong = SlateBorderStrongDark,
+    accent = SlateAccentDark,
+    onAccent = SlateAccentInkDark,
+    amberBg = SlateFolderBgDark,
+    amberFg = SlateFolderInkDark,
+    textMuted = SlateTextMutedDark
 )
 
-private val AmoledDarkPillColors = PillUiColors(
-    canvas = PillCanvasAmoled,
-    pane = PillPaneAmoled,
-    pill = PillSurfaceAmoled,
-    menu = PillMenuAmoled,
-    borderSubtle = PillBorderSubtleAmoled,
-    borderStrong = PillBorderStrongAmoled,
-    accent = PillAccentDark,
-    onAccent = PillOnAccentDark,
-    amberBg = PillAmberBgDark,
-    amberFg = PillAmberFgDark
+private val FrostedObsidianPillColors = PillUiColors(
+    canvas = ObsidianGlassCanvas,
+    pane = ObsidianGlassPane,
+    pill = ObsidianGlassCard,
+    inset = ObsidianGlassInset,
+    menu = ObsidianGlassMenu,
+    dockSurface = ObsidianGlassDock,
+    dockBtnBg = ObsidianGlassDockBtn,
+    borderSubtle = ObsidianGlassBorderSubtle,
+    borderStrong = ObsidianGlassBorderStrong,
+    accent = ObsidianGlassAccent,
+    onAccent = ObsidianGlassAccentInk,
+    amberBg = ObsidianGlassFolderBg,
+    amberFg = ObsidianGlassFolderInk,
+    textMuted = ObsidianGlassTextMuted,
+    hasAmbientMesh = true
 )
 
-private val LightPillColors = PillUiColors(
-    canvas = PillCanvasLight,
-    pane = PillPaneLight,
-    pill = PillSurfaceLight,
-    menu = PillMenuLight,
-    borderSubtle = PillBorderSubtleLight,
-    borderStrong = PillBorderStrongLight,
-    accent = PillAccentLight,
-    onAccent = PillOnAccentLight,
-    amberBg = PillAmberBgLight,
-    amberFg = PillAmberFgLight
+private val DaylightNeuPillColors = PillUiColors(
+    canvas = DaylightNeuCanvas,
+    pane = DaylightNeuPane,
+    pill = DaylightNeuCard,
+    inset = DaylightNeuInset,
+    menu = DaylightNeuMenu,
+    dockSurface = DaylightNeuDock,
+    dockBtnBg = DaylightNeuDockBtn,
+    borderSubtle = DaylightNeuBorderSubtle,
+    borderStrong = DaylightNeuBorderStrong,
+    accent = DaylightNeuAccent,
+    onAccent = DaylightNeuAccentInk,
+    amberBg = DaylightNeuFolderBg,
+    amberFg = DaylightNeuFolderInk,
+    textMuted = DaylightNeuTextMuted,
+    isLightTheme = true,
+    useNeuElevation = true
 )
 
-val LocalPillUiColors = staticCompositionLocalOf { DefaultDarkPillColors }
+private val ObsidianNeuPillColors = PillUiColors(
+    canvas = ObsidianNeuCanvas,
+    pane = ObsidianNeuPane,
+    pill = ObsidianNeuCard,
+    inset = ObsidianNeuInset,
+    menu = Color(0xFF1F242F),
+    dockSurface = ObsidianNeuDock,
+    dockBtnBg = ObsidianNeuDockBtn,
+    borderSubtle = ObsidianNeuBorderSubtle,
+    borderStrong = ObsidianNeuBorderStrong,
+    accent = ObsidianNeuAccent,
+    onAccent = ObsidianNeuAccentInk,
+    amberBg = ObsidianNeuFolderBg,
+    amberFg = ObsidianNeuFolderInk,
+    textMuted = ObsidianNeuTextMuted,
+    useNeuElevation = true
+)
 
-private val PillDarkBase = darkColorScheme(
-    primary = PillAccentDark,
-    onPrimary = PillOnAccentDark,
-    primaryContainer = PillPrimaryContainerDark,
-    onPrimaryContainer = PillOnPrimaryContainerDark,
-    secondary = Color(0xFFB7C2E4),
-    onSecondary = Color(0xFF1F2A44),
-    secondaryContainer = Color(0xFF283044),
-    onSecondaryContainer = Color(0xFFDCE3FA),
-    tertiary = PillAmberFgDark,
-    onTertiary = Color(0xFF2C1E05),
-    tertiaryContainer = PillAmberBgDark,
-    onTertiaryContainer = Color(0xFFFFE1A8),
-    background = PillCanvasDark,
-    surface = PillCanvasDark,
-    onBackground = PillTextMainDark,
-    onSurface = PillTextMainDark,
-    surfaceVariant = PillSurfaceDark,
-    onSurfaceVariant = PillTextMutedDark,
-    outline = PillBorderStrongDark,
-    outlineVariant = PillBorderSubtleDark,
-    surfaceContainerLowest = PillCanvasDark,
-    surfaceContainerLow = PillPaneDark,
-    surfaceContainer = PillMenuDark,
-    surfaceContainerHigh = PillSurfaceDark,
-    surfaceContainerHighest = Color(0xFF2A303E),
+private val WarmEspressoPillColors = PillUiColors(
+    canvas = EspressoCanvas,
+    pane = EspressoPane,
+    pill = EspressoCard,
+    inset = EspressoInset,
+    menu = Color(0xFF26211D),
+    dockSurface = EspressoDock,
+    dockBtnBg = EspressoDockBtn,
+    borderSubtle = EspressoBorderSubtle,
+    borderStrong = EspressoBorderStrong,
+    accent = EspressoAccent,
+    onAccent = EspressoAccentInk,
+    amberBg = EspressoFolderBg,
+    amberFg = EspressoFolderInk,
+    textMuted = EspressoTextMuted
+)
+
+private val AmoledMonolithPillColors = PillUiColors(
+    canvas = AmoledMonoCanvas,
+    pane = AmoledMonoPane,
+    pill = AmoledMonoCard,
+    inset = AmoledMonoInset,
+    menu = Color(0xFF161920),
+    dockSurface = AmoledMonoDock,
+    dockBtnBg = AmoledMonoDockBtn,
+    borderSubtle = AmoledMonoBorderSubtle,
+    borderStrong = AmoledMonoBorderStrong,
+    accent = AmoledMonoAccent,
+    onAccent = AmoledMonoAccentInk,
+    amberBg = AmoledMonoFolderBg,
+    amberFg = AmoledMonoFolderInk,
+    textMuted = AmoledMonoTextMuted
+)
+
+val LocalPillUiColors = staticCompositionLocalOf { SlateDarkPillColors }
+
+private fun buildDarkScheme(
+    canvas: Color,
+    pane: Color,
+    card: Color,
+    menu: Color,
+    inset: Color,
+    borderSubtle: Color,
+    borderStrong: Color,
+    accent: Color,
+    onAccent: Color,
+    textPrimary: Color,
+    textSecondary: Color,
+    folderBg: Color,
+    folderInk: Color
+): ColorScheme = darkColorScheme(
+    primary = accent,
+    onPrimary = onAccent,
+    primaryContainer = accent.copy(alpha = 0.20f),
+    onPrimaryContainer = textPrimary,
+    secondary = textSecondary,
+    onSecondary = onAccent,
+    secondaryContainer = card,
+    onSecondaryContainer = textPrimary,
+    tertiary = folderInk,
+    onTertiary = onAccent,
+    tertiaryContainer = folderBg,
+    onTertiaryContainer = folderInk,
+    background = canvas,
+    surface = canvas,
+    onBackground = textPrimary,
+    onSurface = textPrimary,
+    surfaceVariant = card,
+    onSurfaceVariant = textSecondary,
+    outline = borderStrong,
+    outlineVariant = borderSubtle,
+    surfaceContainerLowest = canvas,
+    surfaceContainerLow = pane,
+    surfaceContainer = menu,
+    surfaceContainerHigh = card,
+    surfaceContainerHighest = inset,
     error = Color(0xFFFFB4AB),
     onError = Color(0xFF690005),
     errorContainer = Color(0xFF93000A),
     onErrorContainer = Color(0xFFFFDAD6)
 )
 
-private val PillAmoledScheme = PillDarkBase.copy(
-    background = PillCanvasAmoled,
-    surface = PillCanvasAmoled,
-    surfaceVariant = PillSurfaceAmoled,
-    outline = PillBorderStrongAmoled,
-    outlineVariant = PillBorderSubtleAmoled,
-    surfaceContainerLowest = PillCanvasAmoled,
-    surfaceContainerLow = PillPaneAmoled,
-    surfaceContainer = PillMenuAmoled,
-    surfaceContainerHigh = PillSurfaceAmoled,
-    surfaceContainerHighest = Color(0xFF242937)
+private val SlateDarkScheme = buildDarkScheme(
+    canvas = SlateCanvasDark,
+    pane = SlatePaneDark,
+    card = SlateCardDark,
+    menu = SlateCardHoverDark,
+    inset = SlateInsetDark,
+    borderSubtle = SlateBorderSubtleDark,
+    borderStrong = SlateBorderStrongDark,
+    accent = SlateAccentDark,
+    onAccent = SlateAccentInkDark,
+    textPrimary = SlateTextPrimaryDark,
+    textSecondary = SlateTextSecondaryDark,
+    folderBg = SlateFolderBgDark,
+    folderInk = SlateFolderInkDark
 )
 
-private val PillLightScheme = lightColorScheme(
-    primary = PillAccentLight,
-    onPrimary = PillOnAccentLight,
-    primaryContainer = PillPrimaryContainerLight,
-    onPrimaryContainer = PillOnPrimaryContainerLight,
-    secondary = Color(0xFF525E7C),
+private val FrostedObsidianScheme = buildDarkScheme(
+    canvas = ObsidianGlassCanvas,
+    pane = Color(0xFF13171F),
+    card = Color(0xFF1B212C),
+    menu = ObsidianGlassMenu,
+    inset = Color(0xFF0D1016),
+    borderSubtle = ObsidianGlassBorderSubtle,
+    borderStrong = ObsidianGlassBorderStrong,
+    accent = ObsidianGlassAccent,
+    onAccent = ObsidianGlassAccentInk,
+    textPrimary = ObsidianGlassTextPrimary,
+    textSecondary = ObsidianGlassTextSecondary,
+    folderBg = ObsidianGlassFolderBg,
+    folderInk = ObsidianGlassFolderInk
+)
+
+private val DaylightNeuScheme = lightColorScheme(
+    primary = DaylightNeuAccent,
+    onPrimary = DaylightNeuAccentInk,
+    primaryContainer = DaylightNeuAccent.copy(alpha = 0.16f),
+    onPrimaryContainer = DaylightNeuTextPrimary,
+    secondary = DaylightNeuTextSecondary,
     onSecondary = Color.White,
-    secondaryContainer = Color(0xFFE3E9F7),
-    onSecondaryContainer = Color(0xFF161E34),
-    tertiary = PillAmberFgLight,
+    secondaryContainer = DaylightNeuCard,
+    onSecondaryContainer = DaylightNeuTextPrimary,
+    tertiary = DaylightNeuFolderInk,
     onTertiary = Color.White,
-    tertiaryContainer = PillAmberBgLight,
-    onTertiaryContainer = Color(0xFF422A00),
-    background = PillCanvasLight,
-    surface = PillCanvasLight,
-    onBackground = PillTextMainLight,
-    onSurface = PillTextMainLight,
-    surfaceVariant = PillSurfaceLight,
-    onSurfaceVariant = PillTextMutedLight,
-    outline = PillBorderStrongLight,
-    outlineVariant = PillBorderSubtleLight,
+    tertiaryContainer = DaylightNeuFolderBg,
+    onTertiaryContainer = DaylightNeuTextPrimary,
+    background = DaylightNeuCanvas,
+    surface = DaylightNeuCanvas,
+    onBackground = DaylightNeuTextPrimary,
+    onSurface = DaylightNeuTextPrimary,
+    surfaceVariant = DaylightNeuCard,
+    onSurfaceVariant = DaylightNeuTextSecondary,
+    outline = DaylightNeuBorderStrong,
+    outlineVariant = DaylightNeuBorderSubtle,
     surfaceContainerLowest = Color.White,
-    surfaceContainerLow = PillCanvasLight,
-    surfaceContainer = PillSurfaceLight,
-    surfaceContainerHigh = Color(0xFFE2E7F2),
-    surfaceContainerHighest = Color(0xFFD9E0EE)
+    surfaceContainerLow = DaylightNeuPane,
+    surfaceContainer = DaylightNeuMenu,
+    surfaceContainerHigh = DaylightNeuCard,
+    surfaceContainerHighest = DaylightNeuInset
+)
+
+private val ObsidianNeuScheme = buildDarkScheme(
+    canvas = ObsidianNeuCanvas,
+    pane = ObsidianNeuPane,
+    card = ObsidianNeuCard,
+    menu = Color(0xFF1F242F),
+    inset = ObsidianNeuInset,
+    borderSubtle = ObsidianNeuBorderSubtle,
+    borderStrong = ObsidianNeuBorderStrong,
+    accent = ObsidianNeuAccent,
+    onAccent = ObsidianNeuAccentInk,
+    textPrimary = ObsidianNeuTextPrimary,
+    textSecondary = ObsidianNeuTextSecondary,
+    folderBg = ObsidianNeuFolderBg,
+    folderInk = ObsidianNeuFolderInk
+)
+
+private val WarmEspressoScheme = buildDarkScheme(
+    canvas = EspressoCanvas,
+    pane = EspressoPane,
+    card = EspressoCard,
+    menu = Color(0xFF26211D),
+    inset = EspressoInset,
+    borderSubtle = EspressoBorderSubtle,
+    borderStrong = EspressoBorderStrong,
+    accent = EspressoAccent,
+    onAccent = EspressoAccentInk,
+    textPrimary = EspressoTextPrimary,
+    textSecondary = EspressoTextSecondary,
+    folderBg = EspressoFolderBg,
+    folderInk = EspressoFolderInk
+)
+
+private val AmoledMonolithScheme = buildDarkScheme(
+    canvas = AmoledMonoCanvas,
+    pane = AmoledMonoPane,
+    card = AmoledMonoCard,
+    menu = Color(0xFF161920),
+    inset = AmoledMonoInset,
+    borderSubtle = AmoledMonoBorderSubtle,
+    borderStrong = AmoledMonoBorderStrong,
+    accent = AmoledMonoAccent,
+    onAccent = AmoledMonoAccentInk,
+    textPrimary = AmoledMonoTextPrimary,
+    textSecondary = AmoledMonoTextSecondary,
+    folderBg = AmoledMonoFolderBg,
+    folderInk = AmoledMonoFolderInk
 )
 
 val AppShapes = Shapes(
     extraSmall = RoundedCornerShape(10.dp),
-    small = RoundedCornerShape(14.dp),
-    medium = RoundedCornerShape(20.dp),
-    large = RoundedCornerShape(26.dp),
-    extraLarge = RoundedCornerShape(32.dp)
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(18.dp),
+    large = RoundedCornerShape(24.dp),
+    extraLarge = RoundedCornerShape(30.dp)
 )
 
 @Composable
 fun DualFilesTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
-    paletteStyle: MaterialPaletteStyle = MaterialPaletteStyle.FROSTED_AMOLED,
+    paletteStyle: MaterialPaletteStyle = MaterialPaletteStyle.TONAL_SLATE_DARK,
     content: @Composable () -> Unit
 ) {
-    val context = LocalContext.current
-    val canUseDynamic = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-
-    val colorScheme = if (!darkTheme) {
-        if (canUseDynamic && paletteStyle == MaterialPaletteStyle.AMOLED_SLATE) {
-            dynamicLightColorScheme(context).copy(
-                background = PillCanvasLight,
-                surface = PillCanvasLight,
-                surfaceContainerLowest = Color.White,
-                surfaceContainerLow = PillCanvasLight,
-                surfaceContainer = PillSurfaceLight,
-                outline = PillBorderStrongLight,
-                outlineVariant = PillBorderSubtleLight
-            )
-        } else {
-            PillLightScheme
-        }
-    } else {
-        when (paletteStyle) {
-            MaterialPaletteStyle.FROSTED_AMOLED -> PillDarkBase
-            MaterialPaletteStyle.FROSTED_CHARCOAL -> PillDarkBase
-            MaterialPaletteStyle.AMOLED_SLATE ->
-                if (canUseDynamic) {
-                    dynamicDarkColorScheme(context).copy(
-                        background = PillCanvasAmoled,
-                        surface = PillCanvasAmoled,
-                        surfaceVariant = PillSurfaceAmoled,
-                        surfaceContainerLowest = PillCanvasAmoled,
-                        surfaceContainerLow = PillPaneAmoled,
-                        surfaceContainer = PillMenuAmoled,
-                        surfaceContainerHigh = PillSurfaceAmoled,
-                        surfaceContainerHighest = Color(0xFF242937),
-                        outline = PillBorderStrongAmoled,
-                        outlineVariant = PillBorderSubtleAmoled
-                    )
-                } else {
-                    PillAmoledScheme
-                }
-        }
+    val resolvedStyle = when {
+        !darkTheme && !paletteStyle.isLight -> MaterialPaletteStyle.DAYLIGHT_NEUMORPH
+        else -> paletteStyle
     }
 
-    val pillColors = if (!darkTheme) {
-        LightPillColors.copy(
-            accent = colorScheme.primary,
-            onAccent = colorScheme.onPrimary
-        )
-    } else if (paletteStyle == MaterialPaletteStyle.AMOLED_SLATE) {
-        AmoledDarkPillColors.copy(
-            accent = colorScheme.primary,
-            onAccent = colorScheme.onPrimary
-        )
-    } else {
-        DefaultDarkPillColors
+    val (colorScheme, pillColors) = when (resolvedStyle) {
+        MaterialPaletteStyle.TONAL_SLATE_DARK -> SlateDarkScheme to SlateDarkPillColors
+        MaterialPaletteStyle.FROSTED_OBSIDIAN -> FrostedObsidianScheme to FrostedObsidianPillColors
+        MaterialPaletteStyle.DAYLIGHT_NEUMORPH -> DaylightNeuScheme to DaylightNeuPillColors
+        MaterialPaletteStyle.OBSIDIAN_NEUMORPH -> ObsidianNeuScheme to ObsidianNeuPillColors
+        MaterialPaletteStyle.WARM_ESPRESSO -> WarmEspressoScheme to WarmEspressoPillColors
+        MaterialPaletteStyle.AMOLED_MONOLITH -> AmoledMonolithScheme to AmoledMonolithPillColors
     }
 
     CompositionLocalProvider(LocalPillUiColors provides pillColors) {

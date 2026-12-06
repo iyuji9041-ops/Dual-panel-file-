@@ -47,9 +47,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.CompareArrows
 import androidx.compose.material.icons.filled.ArrowDownward
-import androidx.compose.material.icons.filled.ArrowForward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DragHandle
@@ -58,7 +56,6 @@ import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.SwapHoriz
-import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.SyncAlt
 import androidx.compose.material.icons.filled.VerticalSplit
 import androidx.compose.material.icons.filled.ViewStream
@@ -228,13 +225,52 @@ fun DualFileManagerScreen(
     }
 
     var showRecycleBin by remember { mutableStateOf(false) }
-    val primaryGlowColor = MaterialTheme.colorScheme.primary
-    val secondaryGlowColor = MaterialTheme.colorScheme.secondary
+    var showThemePicker by remember { mutableStateOf(false) }
+    var showDockModeDialog by remember { mutableStateOf(false) }
+    var showRecentDownloadsSheet by remember { mutableStateOf(false) }
+    var dockCollapsed by remember { mutableStateOf(false) }
+    val pillColors = LocalPillUiColors.current
+    val isFloatingOverlay = uiState.dockBehaviorMode != DockBehaviorMode.DOCKED
+
+    // Expand auto-hidden dock whenever user leaves autohide mode or selects items.
+    LaunchedEffect(uiState.dockBehaviorMode, activePaneState.selectedPaths.isNotEmpty()) {
+        if (uiState.dockBehaviorMode != DockBehaviorMode.AUTOHIDE || activePaneState.selectedPaths.isNotEmpty()) {
+            dockCollapsed = false
+        }
+    }
+
+    val handleScrollDelta: (Float) -> Unit = { deltaY ->
+        if (uiState.dockBehaviorMode == DockBehaviorMode.AUTOHIDE) {
+            if (deltaY > 14f && !dockCollapsed) {
+                dockCollapsed = true
+            } else if (deltaY < -10f && dockCollapsed) {
+                dockCollapsed = false
+            }
+        }
+    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(pillColors.canvas)
+            .drawBehind {
+                if (pillColors.hasAmbientMesh) {
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(Color(0x2893C5FD), Color.Transparent),
+                            center = Offset(size.width * 0.2f, size.height * 0.18f),
+                            radius = size.maxDimension * 0.48f
+                        )
+                    )
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(Color(0x20A3C4BC), Color.Transparent),
+                            center = Offset(size.width * 0.84f, size.height * 0.82f),
+                            radius = size.maxDimension * 0.50f
+                        )
+                    )
+                }
+            }
     ) {
         Scaffold(
             // Explicitly handle Android 16 / 17 safe drawing insets so nothing clips or sticks to edges
@@ -242,9 +278,11 @@ fun DualFileManagerScreen(
             snackbarHost = {
                 SnackbarHost(
                     hostState = snackbarHostState,
-                    modifier = Modifier.windowInsetsPadding(
-                        WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)
-                    )
+                    modifier = Modifier
+                        .windowInsetsPadding(
+                            WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)
+                        )
+                        .padding(bottom = if (isFloatingOverlay && !dockCollapsed) 66.dp else 0.dp)
                 ) { data ->
                     val hasUndo = uiState.latestUndoRecord != null
                     Snackbar(
@@ -272,14 +310,24 @@ fun DualFileManagerScreen(
                 }
             },
             topBar = {
+                val activeSelCount = activePaneState.selectedPaths.size
                 DualFilesTopControlBar(
                     activePath = activePaneState.currentPath,
                     activeRootTitle = activePaneState.rootTitle,
-                    activeDriveBadge = if (uiState.activePane == PaneId.LEFT) "Drive A" else "Drive B",
+                    activeDriveBadge = if (activeSelCount > 0) {
+                        "$activeSelCount selected"
+                    } else if (uiState.activePane == PaneId.LEFT) {
+                        "Drive A"
+                    } else {
+                        "Drive B"
+                    },
+                    hasSelectionBadge = activeSelCount > 0,
                     itemCount = activePaneState.items.size,
+                    recentDownloadCount = uiState.recentDownloads.size,
                     splitOrientation = uiState.splitOrientation,
                     transferCount = uiState.transferHistory.size,
                     isDarkTheme = isDarkTheme,
+                    onOpenRecentDownloads = { showRecentDownloadsSheet = true },
                     onQuickAddMedia = {
                         mediaPickerTargetPane = uiState.activePane
                         photoVideoPickerLauncher.launch(
@@ -287,6 +335,8 @@ fun DualFileManagerScreen(
                         )
                     },
                     onToggleSplitOrientation = viewModel::toggleSplitOrientation,
+                    onOpenThemePicker = { showThemePicker = true },
+                    onOpenDockModeDialog = { showDockModeDialog = true },
                     onOpenTransferLog = { viewModel.setTransferLogVisible(true) },
                     onOpenRecycleBin = {
                         viewModel.refreshTrash()
@@ -296,32 +346,34 @@ fun DualFileManagerScreen(
                 )
             },
             bottomBar = {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    uiState.activeOperations.firstOrNull()?.let { primaryOp ->
-                        OperationProgressCard(
-                            progress = primaryOp,
-                            queuedCount = (uiState.activeOperations.size - 1).coerceAtLeast(0),
-                            onCancel = { viewModel.cancelOperation(primaryOp.operationId) },
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                if (!isFloatingOverlay) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        uiState.activeOperations.firstOrNull()?.let { primaryOp ->
+                            OperationProgressCard(
+                                progress = primaryOp,
+                                queuedCount = (uiState.activeOperations.size - 1).coerceAtLeast(0),
+                                onCancel = { viewModel.cancelOperation(primaryOp.operationId) },
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+                        val transferBusy = OperationManager.pathsOverlap(activePaneState.selectedPaths, uiState.busyPaths)
+                        DualBottomActionBar(
+                            activeHasSelection = activePaneState.selectedPaths.isNotEmpty(),
+                            transferEnabled = !transferBusy,
+                            activePaneTitle = uiState.activePane.title,
+                            isFloatingStyle = false,
+                            onUp = { viewModel.navigateUp(uiState.activePane) },
+                            onTransfer = { viewModel.requestBridgeTransferPrompt(uiState.activePane) },
+                            onNewFolder = { createFolderTargetPane = uiState.activePane },
+                            onNewFile = { createFileTargetPane = uiState.activePane },
+                            onImportFiles = {
+                                safImportTargetPane = uiState.activePane
+                                safDocumentLauncher.launch(arrayOf("*/*"))
+                            },
+                            onMirror = viewModel::mirrorActivePaneToOpposite,
+                            onSwap = viewModel::swapPanes
                         )
                     }
-                    // MP Manager style bottom bar: acts on the ACTIVE pane.
-                    val transferBusy = OperationManager.pathsOverlap(activePaneState.selectedPaths, uiState.busyPaths)
-                    DualBottomActionBar(
-                        activeHasSelection = activePaneState.selectedPaths.isNotEmpty(),
-                        transferEnabled = !transferBusy,
-                        activePaneTitle = uiState.activePane.title,
-                        onUp = { viewModel.navigateUp(uiState.activePane) },
-                        onTransfer = { viewModel.requestBridgeTransferPrompt(uiState.activePane) },
-                        onNewFolder = { createFolderTargetPane = uiState.activePane },
-                        onNewFile = { createFileTargetPane = uiState.activePane },
-                        onImportFiles = {
-                            safImportTargetPane = uiState.activePane
-                            safDocumentLauncher.launch(arrayOf("*/*"))
-                        },
-                        onMirror = viewModel::mirrorActivePaneToOpposite,
-                        onSwap = viewModel::swapPanes
-                    )
                 }
             },
             containerColor = Color.Transparent
@@ -343,6 +395,7 @@ fun DualFileManagerScreen(
                 val density = LocalDensity.current
                 val totalHeightPx = with(density) { maxHeight.toPx().coerceAtLeast(1f) }
                 val totalWidthPx = with(density) { maxWidth.toPx().coerceAtLeast(1f) }
+                val bottomClearance = if (isFloatingOverlay) 72.dp else 0.dp
 
                 Column(
                     modifier = Modifier
@@ -357,6 +410,9 @@ fun DualFileManagerScreen(
                                 storageRoots = uiState.storageRoots,
                                 dragDropState = dragDropState,
                                 busyPaths = uiState.busyPaths,
+                                recentFolderNewCounts = uiState.recentFolderNewCounts,
+                                recentFilePaths = uiState.recentFilePaths,
+                                onListScrollDelta = handleScrollDelta,
                                 onFocusPane = { viewModel.setActivePane(PaneId.LEFT) },
                                 onNavigateToDir = { viewModel.navigateToDirectory(PaneId.LEFT, it) },
                                 onNavigateUp = { viewModel.navigateUp(PaneId.LEFT) },
@@ -378,6 +434,7 @@ fun DualFileManagerScreen(
                                     viewModel.openInPhoneGalleryApp(item.path)
                                 },
                                 onInspectDetails = viewModel::openFileInspector,
+                                onRequestInstallApk = viewModel::requestInstallApk,
                                 onRequestCreateFolder = { createFolderTargetPane = PaneId.LEFT },
                                 onRequestCreateFile = { createFileTargetPane = PaneId.LEFT },
                                 onRequestPickPhotosVideos = {
@@ -443,6 +500,10 @@ fun DualFileManagerScreen(
                                 storageRoots = uiState.storageRoots,
                                 dragDropState = dragDropState,
                                 busyPaths = uiState.busyPaths,
+                                recentFolderNewCounts = uiState.recentFolderNewCounts,
+                                recentFilePaths = uiState.recentFilePaths,
+                                bottomOverlayClearanceDp = bottomClearance,
+                                onListScrollDelta = handleScrollDelta,
                                 onFocusPane = { viewModel.setActivePane(PaneId.RIGHT) },
                                 onNavigateToDir = { viewModel.navigateToDirectory(PaneId.RIGHT, it) },
                                 onNavigateUp = { viewModel.navigateUp(PaneId.RIGHT) },
@@ -464,6 +525,7 @@ fun DualFileManagerScreen(
                                     viewModel.openInPhoneGalleryApp(item.path)
                                 },
                                 onInspectDetails = viewModel::openFileInspector,
+                                onRequestInstallApk = viewModel::requestInstallApk,
                                 onRequestCreateFolder = { createFolderTargetPane = PaneId.RIGHT },
                                 onRequestCreateFile = { createFileTargetPane = PaneId.RIGHT },
                                 onRequestPickPhotosVideos = {
@@ -514,6 +576,10 @@ fun DualFileManagerScreen(
                                 storageRoots = uiState.storageRoots,
                                 dragDropState = dragDropState,
                                 busyPaths = uiState.busyPaths,
+                                recentFolderNewCounts = uiState.recentFolderNewCounts,
+                                recentFilePaths = uiState.recentFilePaths,
+                                bottomOverlayClearanceDp = bottomClearance,
+                                onListScrollDelta = handleScrollDelta,
                                 onFocusPane = { viewModel.setActivePane(PaneId.LEFT) },
                                 onNavigateToDir = { viewModel.navigateToDirectory(PaneId.LEFT, it) },
                                 onNavigateUp = { viewModel.navigateUp(PaneId.LEFT) },
@@ -535,6 +601,7 @@ fun DualFileManagerScreen(
                                     viewModel.openInPhoneGalleryApp(item.path)
                                 },
                                 onInspectDetails = viewModel::openFileInspector,
+                                onRequestInstallApk = viewModel::requestInstallApk,
                                 onRequestCreateFolder = { createFolderTargetPane = PaneId.LEFT },
                                 onRequestCreateFile = { createFileTargetPane = PaneId.LEFT },
                                 onRequestPickPhotosVideos = {
@@ -591,6 +658,10 @@ fun DualFileManagerScreen(
                                 storageRoots = uiState.storageRoots,
                                 dragDropState = dragDropState,
                                 busyPaths = uiState.busyPaths,
+                                recentFolderNewCounts = uiState.recentFolderNewCounts,
+                                recentFilePaths = uiState.recentFilePaths,
+                                bottomOverlayClearanceDp = bottomClearance,
+                                onListScrollDelta = handleScrollDelta,
                                 onFocusPane = { viewModel.setActivePane(PaneId.RIGHT) },
                                 onNavigateToDir = { viewModel.navigateToDirectory(PaneId.RIGHT, it) },
                                 onNavigateUp = { viewModel.navigateUp(PaneId.RIGHT) },
@@ -612,6 +683,7 @@ fun DualFileManagerScreen(
                                     viewModel.openInPhoneGalleryApp(item.path)
                                 },
                                 onInspectDetails = viewModel::openFileInspector,
+                                onRequestInstallApk = viewModel::requestInstallApk,
                                 onRequestCreateFolder = { createFolderTargetPane = PaneId.RIGHT },
                                 onRequestCreateFile = { createFileTargetPane = PaneId.RIGHT },
                                 onRequestPickPhotosVideos = {
@@ -652,6 +724,99 @@ fun DualFileManagerScreen(
                                     .fillMaxHeight()
                                     .weight(1f - splitFraction)
                             )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Floating Frosted-Glass Overlay Bottom Dock + Auto-Hide Restore Pill
+        if (isFloatingOverlay) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .windowInsetsPadding(
+                        WindowInsets.navigationBars
+                            .union(WindowInsets.displayCutout)
+                            .only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
+                    ),
+                contentAlignment = Alignment.BottomCenter
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    uiState.activeOperations.firstOrNull()?.let { primaryOp ->
+                        OperationProgressCard(
+                            progress = primaryOp,
+                            queuedCount = (uiState.activeOperations.size - 1).coerceAtLeast(0),
+                            onCancel = { viewModel.cancelOperation(primaryOp.operationId) },
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
+
+                    Box(contentAlignment = Alignment.BottomCenter) {
+                        AnimatedVisibility(
+                            visible = !dockCollapsed,
+                            enter = slideInVertically { it } + fadeIn(),
+                            exit = slideOutVertically { it } + fadeOut()
+                        ) {
+                            val transferBusy = OperationManager.pathsOverlap(activePaneState.selectedPaths, uiState.busyPaths)
+                            DualBottomActionBar(
+                                activeHasSelection = activePaneState.selectedPaths.isNotEmpty(),
+                                transferEnabled = !transferBusy,
+                                activePaneTitle = uiState.activePane.title,
+                                isFloatingStyle = true,
+                                onUp = { viewModel.navigateUp(uiState.activePane) },
+                                onTransfer = { viewModel.requestBridgeTransferPrompt(uiState.activePane) },
+                                onNewFolder = { createFolderTargetPane = uiState.activePane },
+                                onNewFile = { createFileTargetPane = uiState.activePane },
+                                onImportFiles = {
+                                    safImportTargetPane = uiState.activePane
+                                    safDocumentLauncher.launch(arrayOf("*/*"))
+                                },
+                                onMirror = viewModel::mirrorActivePaneToOpposite,
+                                onSwap = viewModel::swapPanes
+                            )
+                        }
+
+                        AnimatedVisibility(
+                            visible = dockCollapsed,
+                            enter = slideInVertically { it } + fadeIn(),
+                            exit = slideOutVertically { it } + fadeOut()
+                        ) {
+                            Surface(
+                                color = pillColors.dockSurface,
+                                shape = CircleShape,
+                                shadowElevation = 6.dp,
+                                border = BorderStroke(1.dp, pillColors.borderStrong),
+                                modifier = Modifier
+                                    .padding(bottom = 8.dp)
+                                    .clip(CircleShape)
+                                    .clickable { dockCollapsed = false }
+                                    .testTag("dock_restore_handle")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .width(24.dp)
+                                            .height(3.dp)
+                                            .clip(CircleShape)
+                                            .background(pillColors.accent)
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.dock_restore_controls),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -739,7 +904,66 @@ fun DualFileManagerScreen(
             onOpenInExternalApp = viewModel::openInPhoneGalleryApp,
             onExtractZip = { item, toOpposite ->
                 viewModel.extractZip(uiState.activePane, item, toOpposite)
-            }
+            },
+            onInstallApk = viewModel::requestInstallApk
+        )
+    }
+
+    // APK Installer Chooser Dialog
+    uiState.pendingApkInstall?.let { apkPrompt ->
+        ApkInstallDialog(
+            prompt = apkPrompt,
+            onLaunchInstaller = viewModel::launchApkInstaller,
+            onOpenUnknownSourcesSettings = viewModel::openUnknownSourcesSettings,
+            onInspectDetails = viewModel::openFileInspector,
+            onDismiss = viewModel::dismissApkInstall
+        )
+    }
+
+    // 6-Theme Picker Dialog
+    if (showThemePicker) {
+        ThemePickerDialog(
+            currentStyle = uiState.paletteStyle,
+            onSelectStyle = viewModel::setPaletteStyle,
+            onDismiss = { showThemePicker = false }
+        )
+    }
+
+    // Floating Dock Behavior Mode Dialog
+    if (showDockModeDialog) {
+        DockBehaviorDialog(
+            currentMode = uiState.dockBehaviorMode,
+            onSelectMode = viewModel::setDockBehaviorMode,
+            onDismiss = { showDockModeDialog = false }
+        )
+    }
+
+    // New Downloads Discovery Sheet (shows which folder received new files/videos/APKs)
+    if (showRecentDownloadsSheet) {
+        RecentDownloadsModalSheet(
+            entries = uiState.recentDownloads,
+            onJumpToFolder = { entry ->
+                showRecentDownloadsSheet = false
+                viewModel.jumpToRecentDownload(uiState.activePane, entry)
+            },
+            onOpenOrInstallEntry = { entry ->
+                showRecentDownloadsSheet = false
+                val file = File(entry.filePath)
+                if (file.isFile) {
+                    val item = FileItem(
+                        path = file.absolutePath,
+                        name = file.name,
+                        isDirectory = false,
+                        sizeBytes = file.length(),
+                        lastModified = file.lastModified(),
+                        extension = file.extension.lowercase(),
+                        category = entry.category
+                    )
+                    viewModel.openFileOrMedia(uiState.activePane, item)
+                }
+            },
+            onMarkAllSeen = viewModel::markAllRecentDownloadsSeen,
+            onDismiss = { showRecentDownloadsSheet = false }
         )
     }
 
@@ -819,12 +1043,17 @@ private fun DualFilesTopControlBar(
     activePath: String,
     activeRootTitle: String,
     activeDriveBadge: String,
+    hasSelectionBadge: Boolean,
     itemCount: Int,
+    recentDownloadCount: Int,
     splitOrientation: SplitOrientation,
     transferCount: Int,
     isDarkTheme: Boolean,
+    onOpenRecentDownloads: () -> Unit,
     onQuickAddMedia: () -> Unit,
     onToggleSplitOrientation: () -> Unit,
+    onOpenThemePicker: () -> Unit,
+    onOpenDockModeDialog: () -> Unit,
     onOpenTransferLog: () -> Unit,
     onOpenRecycleBin: () -> Unit,
     onToggleTheme: () -> Unit
@@ -834,7 +1063,7 @@ private fun DualFilesTopControlBar(
     val pillColors = LocalPillUiColors.current
 
     Surface(
-        color = pillColors.canvas,
+        color = Color.Transparent,
         modifier = Modifier
             .fillMaxWidth()
             .windowInsetsPadding(
@@ -846,7 +1075,7 @@ private fun DualFilesTopControlBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .defaultMinSize(minHeight = 52.dp)
+                .defaultMinSize(minHeight = 46.dp)
                 .padding(start = 14.dp, end = 6.dp, top = 2.dp, bottom = 2.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -864,15 +1093,19 @@ private fun DualFilesTopControlBar(
                         modifier = Modifier.weight(1f, fill = false)
                     )
                     Surface(
-                        color = pillColors.pill,
+                        color = if (hasSelectionBadge) pillColors.accent.copy(alpha = 0.16f) else pillColors.pill,
                         shape = CircleShape,
-                        border = BorderStroke(1.dp, pillColors.borderSubtle)
+                        border = BorderStroke(
+                            1.dp,
+                            if (hasSelectionBadge) pillColors.accent else pillColors.borderSubtle
+                        )
                     ) {
                         Text(
                             text = activeDriveBadge,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = if (hasSelectionBadge) pillColors.accent
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             softWrap = false,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
@@ -885,6 +1118,39 @@ private fun DualFilesTopControlBar(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1
                 )
+            }
+
+            if (recentDownloadCount > 0) {
+                Surface(
+                    color = pillColors.amberBg,
+                    contentColor = pillColors.amberFg,
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, pillColors.amberFg.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .padding(end = 4.dp)
+                        .clip(CircleShape)
+                        .clickable { onOpenRecentDownloads() }
+                        .testTag("recent_downloads_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.NewReleases,
+                            contentDescription = stringResource(R.string.cd_new_downloads),
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.badge_new_count, recentDownloadCount),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
             }
 
             // Transfer history keeps its badge because it is the "undo" entry point.
@@ -977,6 +1243,18 @@ private fun DualFilesTopControlBar(
                     )
                     HorizontalDivider(color = pillColors.borderSubtle)
                     DropdownMenuItem(
+                        text = { Text(stringResource(R.string.action_themes_menu)) },
+                        leadingIcon = { Icon(Icons.Default.Palette, contentDescription = null) },
+                        onClick = { menuOpen = false; onOpenThemePicker() },
+                        modifier = Modifier.testTag("theme_picker_menu_button")
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.action_dock_mode_menu)) },
+                        leadingIcon = { Icon(Icons.Default.ViewAgenda, contentDescription = null) },
+                        onClick = { menuOpen = false; onOpenDockModeDialog() },
+                        modifier = Modifier.testTag("dock_mode_menu_button")
+                    )
+                    DropdownMenuItem(
                         text = { Text(stringResource(R.string.action_recycle_bin)) },
                         leadingIcon = { Icon(Icons.Default.DeleteOutline, contentDescription = null) },
                         onClick = { menuOpen = false; onOpenRecycleBin() },
@@ -1000,14 +1278,14 @@ private fun DualFilesTopControlBar(
 }
 
 /**
- * Bottom action bar (MP Manager style). Five equal-weight icons that act on the ACTIVE pane:
- * Up | Copy/Move to other pane | New (menu) | Mirror path | Swap panes.
+ * Floating frosted-glass bottom dock (or fixed docked row when chosen in Dock Mode).
  */
 @Composable
 private fun DualBottomActionBar(
     activeHasSelection: Boolean,
     transferEnabled: Boolean,
     activePaneTitle: String,
+    isFloatingStyle: Boolean = true,
     onUp: () -> Unit,
     onTransfer: () -> Unit,
     onNewFolder: () -> Unit,
@@ -1022,18 +1300,25 @@ private fun DualBottomActionBar(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .windowInsetsPadding(
-                WindowInsets.navigationBars
-                    .union(WindowInsets.displayCutout)
-                    .only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
-            )
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+            .then(
+                if (isFloatingStyle) {
+                    Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                } else {
+                    Modifier
+                        .windowInsetsPadding(
+                            WindowInsets.navigationBars
+                                .union(WindowInsets.displayCutout)
+                                .only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
+                        )
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                }
+            ),
         contentAlignment = Alignment.Center
     ) {
         Surface(
-            color = pillColors.menu,
+            color = if (isFloatingStyle) pillColors.dockSurface else pillColors.pane,
             shape = CircleShape,
-            shadowElevation = 8.dp,
+            shadowElevation = if (isFloatingStyle) 10.dp else 4.dp,
             border = BorderStroke(1.dp, pillColors.borderStrong)
         ) {
             Row(
@@ -1137,7 +1422,7 @@ private fun BottomBarIcon(
             .testTag(tag)
     ) {
         Surface(
-            color = if (highlighted) pillColors.accent.copy(alpha = 0.22f) else pillColors.pill,
+            color = if (highlighted) pillColors.accent.copy(alpha = 0.22f) else pillColors.dockBtnBg,
             shape = CircleShape,
             border = BorderStroke(
                 width = 1.dp,
@@ -1208,7 +1493,7 @@ private fun CenterTransferBridgeHorizontal(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp),
+            .padding(vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center
     ) {
@@ -1219,7 +1504,7 @@ private fun CenterTransferBridgeHorizontal(
             border = BorderStroke(1.dp, pillColors.borderStrong)
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                modifier = Modifier.padding(horizontal = 5.dp, vertical = 3.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {

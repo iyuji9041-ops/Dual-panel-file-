@@ -195,4 +195,75 @@ class DataSafetyFixesTest {
         assertEquals(1, svc.copy("/storage/emulated/0/Download/a.txt", "/storage/emulated/0/Android/data/a.txt"))
         assertEquals(1, svc.move("/storage/emulated/0/.dualfiles_trash/u1/a.txt", "/storage/emulated/0/Android/data/a.txt"))
     }
+
+    @Test
+    fun resolveMimeType_returnsPackageArchiveForApk() {
+        assertEquals("application/vnd.android.package-archive", repo.resolveMimeType("apk"))
+        assertEquals("application/vnd.android.package-archive", repo.resolveMimeType("APK"))
+    }
+
+    @Test
+    fun paletteStyle_supportsAllSixThemesAndMigratesLegacyNames() {
+        assertEquals(6, com.zaswix.dualfiles.ui.theme.MaterialPaletteStyle.entries.size)
+        assertEquals(
+            com.zaswix.dualfiles.ui.theme.MaterialPaletteStyle.AMOLED_MONOLITH,
+            com.zaswix.dualfiles.ui.theme.MaterialPaletteStyle.fromPersisted("FROSTED_AMOLED")
+        )
+        assertEquals(
+            com.zaswix.dualfiles.ui.theme.MaterialPaletteStyle.TONAL_SLATE_DARK,
+            com.zaswix.dualfiles.ui.theme.MaterialPaletteStyle.fromPersisted("FROSTED_CHARCOAL")
+        )
+        assertEquals(
+            com.zaswix.dualfiles.ui.theme.MaterialPaletteStyle.FROSTED_OBSIDIAN,
+            com.zaswix.dualfiles.ui.theme.MaterialPaletteStyle.fromPersisted("AMOLED_SLATE")
+        )
+    }
+
+    @Test
+    fun scanRecentDownloads_detectsNewApkAndVideoAndPropagatesFolderCounts() = runTest {
+        val now = 1_800_000_000_000L
+        val downloadDir = File(tempVolume, "Download/Telegram").apply { mkdirs() }
+        val newApk = File(downloadDir, "app_release.apk").apply {
+            writeText("apk")
+            setLastModified(now - 5 * 60 * 1000L)
+        }
+        val newVideo = File(tempVolume, "Movies/clip.mp4").apply {
+            parentFile?.mkdirs()
+            writeText("mp4")
+            setLastModified(now - 2 * 60 * 1000L)
+        }
+        val partialDownload = File(downloadDir, "pending.crdownload").apply {
+            writeText("partial")
+            setLastModified(now - 1000L)
+        }
+        val oldFile = File(downloadDir, "ancient.pdf").apply {
+            writeText("old")
+            setLastModified(now - 48L * 60L * 60L * 1000L)
+        }
+
+        val snap = repo.scanRecentDownloads(
+            rootPaths = listOf(tempVolume.absolutePath),
+            seenCutoffMs = 0L,
+            dismissedPaths = emptySet(),
+            nowMs = now
+        )
+
+        assertTrue(newApk.absolutePath in snap.newFilePaths)
+        assertTrue(newVideo.absolutePath in snap.newFilePaths)
+        assertFalse(partialDownload.absolutePath in snap.newFilePaths)
+        assertFalse(oldFile.absolutePath in snap.newFilePaths)
+
+        assertEquals(1, snap.folderNewCounts[downloadDir.absolutePath])
+        assertEquals(1, snap.folderNewCounts[File(tempVolume, "Download").absolutePath])
+        assertEquals(1, snap.folderNewCounts[File(tempVolume, "Movies").absolutePath])
+        assertEquals("clip.mp4", snap.entries.first().fileName)
+
+        val afterSeen = repo.scanRecentDownloads(
+            rootPaths = listOf(tempVolume.absolutePath),
+            seenCutoffMs = now,
+            dismissedPaths = emptySet(),
+            nowMs = now
+        )
+        assertTrue(afterSeen.entries.isEmpty())
+    }
 }

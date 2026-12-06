@@ -129,4 +129,27 @@
     <string name="action_phone_gallery">Phone Gallery</string>
     <string name="video_external_hint">Codec requires external video player</string>
     <string name="action_play_external_video">Play in Phone Video Player</string>
+
+    <!-- Active Pane, Dock Modes, 6 Themes, APK Installer & New Downloads -->
+    <string name="badge_active_pane">Active</string>
+    <string name="cd_filter_categories">Toggle category filters</string>
+    <string name="cd_new_downloads">New downloads available</string>
+    <string name="action_themes_menu">Themes (6 styles)…</string>
+    <string name="themes_picker_title">Choose Theme</string>
+    <string name="action_dock_mode_menu">Bottom dock mode…</string>
+    <string name="dock_mode_title">Floating Bottom Dock</string>
+    <string name="dock_restore_controls">Controls</string>
+    <string name="action_install_apk">Install APK…</string>
+    <string name="apk_install_title">Install APK</string>
+    <string name="apk_choose_installer">Choose Installer</string>
+    <string name="apk_system_chooser">Open System Installer Chooser</string>
+    <string name="apk_permission_required_title">Allow installing apps from DualFiles</string>
+    <string name="apk_permission_required_body">Android requires "Install unknown apps" permission for DualFiles before launching package installers directly.</string>
+    <string name="apk_allow_install_button">Allow in Settings</string>
+    <string name="recent_downloads_title">New Downloads</string>
+    <string name="recent_downloads_empty">No recent downloads detected in the last 24 hours.</string>
+    <string name="recent_downloads_mark_seen">Mark all seen</string>
+    <string name="recent_downloads_open_folder">Open folder</string>
+    <string name="badge_new_upper">NEW</string>
+    <string name="badge_new_count">%1$d new</string>
 </resources>

@@ -2,6 +2,7 @@ package com.zaswix.dualfiles.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -15,6 +16,7 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -57,12 +59,14 @@ import androidx.compose.material.icons.filled.DragIndicator
 import androidx.compose.material.icons.filled.DriveFileRenameOutline
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FileOpen
+import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.InstallMobile
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.NoteAdd
 import androidx.compose.material.icons.filled.PhotoLibrary
@@ -87,7 +91,6 @@ import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -107,11 +110,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
@@ -122,6 +129,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.lazy.LazyRow
@@ -218,6 +226,10 @@ fun FilePaneView(
     storageRoots: List<StorageRoot>,
     dragDropState: DualPaneDragDropState,
     busyPaths: Set<String> = emptySet(),
+    recentFolderNewCounts: Map<String, Int> = emptyMap(),
+    recentFilePaths: Set<String> = emptySet(),
+    bottomOverlayClearanceDp: Dp = 0.dp,
+    onListScrollDelta: (Float) -> Unit = {},
     onFocusPane: () -> Unit,
     onNavigateToDir: (String) -> Unit,
     onNavigateUp: () -> Unit,
@@ -232,6 +244,7 @@ fun FilePaneView(
     onOpenItem: (FileItem) -> Unit,
     onOpenInPhoneGallery: (FileItem) -> Unit,
     onInspectDetails: (FileItem) -> Unit,
+    onRequestInstallApk: (FileItem) -> Unit = {},
     onRequestCreateFolder: () -> Unit,
     onRequestCreateFile: () -> Unit,
     onRequestPickPhotosVideos: () -> Unit,
@@ -257,6 +270,7 @@ fun FilePaneView(
         paneState.categoryScope == CategoryScope.EVERYWHERE
     val haptics = LocalHapticFeedback.current
     var showSearchField by remember { mutableStateOf(false) }
+    var showCategoryFilters by remember { mutableStateOf(false) }
     var showRootDropdown by remember { mutableStateOf(false) }
     var showSortDropdown by remember { mutableStateOf(false) }
     var showAddMenu by remember { mutableStateOf(false) }
@@ -341,13 +355,30 @@ fun FilePaneView(
         },
         label = "paneBgColor"
     )
+    // Monochrome active/inactive pane border (accent ONLY during active drop hover)
     val paneBorderColor by animateColorAsState(
         targetValue = when {
-            isDropTargetPane || isActive -> pillColors.accent
+            isDropTargetPane -> pillColors.accent
+            isActive -> pillColors.borderStrong
             else -> pillColors.borderSubtle
         },
         label = "paneBorderColor"
     )
+    // Option 1: Subtle inactive pane focus dimming while active pane stays 100% crisp
+    val paneFocusAlpha by animateFloatAsState(
+        targetValue = if (isActive || dragDropState.isDragging) 1f else 0.74f,
+        label = "paneFocusAlpha"
+    )
+    val dockScrollConnection = remember(onListScrollDelta) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.UserInput && available.y != 0f) {
+                    onListScrollDelta(-available.y)
+                }
+                return Offset.Zero
+            }
+        }
+    }
 
     Surface(
         modifier = modifier
@@ -359,69 +390,71 @@ fun FilePaneView(
                 onFocusPane()
             },
         color = containerBgColor,
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(18.dp),
         border = BorderStroke(if (isDropTargetPane) 2.dp else 1.dp, paneBorderColor)
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            // Active-pane top accent bar (clipped cleanly by RoundedCornerShape(24.dp))
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(3.dp)
-                    .background(if (isActive) pillColors.accent else Color.Transparent)
-            )
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .alpha(paneFocusAlpha)
+        ) {
+            val isCompactPane = maxWidth < 260.dp
 
-            // 1. Pill-styled compact pane header: [storage pill v] [breadcrumb ........] [more pill]
-            Surface(
-                color = Color.Transparent,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .defaultMinSize(minHeight = 42.dp)
-                            .padding(start = 8.dp, end = 4.dp, top = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        // Storage root selector (circular icon pill + chevron)
-                        Box {
-                            Row(
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .clip(CircleShape)
-                                    .clickable {
-                                        onFocusPane()
-                                        showRootDropdown = true
-                                    }
-                                    .padding(horizontal = 4.dp, vertical = 4.dp)
-                                    .testTag("root_selector_${paneId.name.lowercase()}"),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Surface(
-                                    color = pillColors.pill,
-                                    shape = CircleShape,
-                                    border = BorderStroke(1.dp, pillColors.borderSubtle),
-                                    modifier = Modifier.size(26.dp)
+            Column(modifier = Modifier.fillMaxSize()) {
+                // 1. Compact pane header: [storage] [breadcrumb + free space] [Active dot] [Filter] [More]
+                Surface(
+                    color = Color.Transparent,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 40.dp)
+                                .padding(start = 8.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            // Storage root selector (compact rounded icon badge + chevron)
+                            Box {
+                                Row(
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .clip(CircleShape)
+                                        .clickable {
+                                            onFocusPane()
+                                            showRootDropdown = true
+                                        }
+                                        .padding(horizontal = 3.dp, vertical = 3.dp)
+                                        .testTag("root_selector_${paneId.name.lowercase()}"),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
                                 ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = Icons.Default.Storage,
-                                            contentDescription = stringResource(R.string.cd_select_storage, paneState.rootTitle),
-                                            tint = if (isActive) pillColors.accent
-                                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(14.dp)
-                                        )
+                                    Surface(
+                                        color = pillColors.pill,
+                                        shape = RoundedCornerShape(9.dp),
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (isActive) pillColors.borderStrong else pillColors.borderSubtle
+                                        ),
+                                        modifier = Modifier.size(26.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Default.Storage,
+                                                contentDescription = stringResource(R.string.cd_select_storage, paneState.rootTitle),
+                                                tint = if (isActive) MaterialTheme.colorScheme.onSurface
+                                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        }
                                     }
+                                    Icon(
+                                        imageVector = Icons.Default.ExpandMore,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(15.dp),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
-                                Icon(
-                                    imageVector = Icons.Default.ExpandMore,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
 
                             DropdownMenu(
                                 expanded = showRootDropdown,
@@ -468,38 +501,133 @@ fun FilePaneView(
                             }
                         }
 
-                        // Breadcrumbs: horizontally scrollable, auto-scrolled to the END so the
-                        // current folder is always visible even in a narrow half-screen pane.
+                        // Breadcrumbs + compact free-space subtitle (merged so no bottom footer overlaps the dock)
                         val crumbScroll = rememberScrollState()
                         LaunchedEffect(paneState.breadcrumbs.size, paneState.currentPath) {
                             crumbScroll.scrollTo(crumbScroll.maxValue)
                         }
-                        Row(
-                            modifier = Modifier
-                                .weight(1f)
-                                .horizontalScroll(crumbScroll),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            paneState.breadcrumbs.forEachIndexed { index, crumb ->
-                                val isLast = index == paneState.breadcrumbs.lastIndex
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(crumbScroll),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                paneState.breadcrumbs.forEachIndexed { index, crumb ->
+                                    val isLast = index == paneState.breadcrumbs.lastIndex
+                                    val crumbLabel = if (isCompactPane && index == 0) {
+                                        when {
+                                            crumb.name.contains("Internal", ignoreCase = true) -> "Internal"
+                                            crumb.name.contains("SD", ignoreCase = true) -> "SD Card"
+                                            else -> crumb.name
+                                        }
+                                    } else {
+                                        crumb.name
+                                    }
+                                    Text(
+                                        text = crumbLabel,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (isLast) FontWeight.Bold else FontWeight.Normal,
+                                        color = if (isLast) MaterialTheme.colorScheme.onSurface
+                                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .clickable { onNavigateToDir(crumb.path) }
+                                            .padding(horizontal = 3.dp, vertical = 2.dp)
+                                    )
+                                    if (!isLast) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(12.dp),
+                                            tint = MaterialTheme.colorScheme.outline
+                                        )
+                                    }
+                                }
+                            }
+                            if (paneState.totalSpaceBytes > 0L) {
                                 Text(
-                                    text = crumb.name,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = if (isLast) FontWeight.Bold else FontWeight.Normal,
-                                    color = if (isLast) MaterialTheme.colorScheme.onSurface
-                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    text = if (isCompactPane) {
+                                        stringResource(R.string.free_space_label, formatBytes(paneState.freeSpaceBytes))
+                                    } else {
+                                        "${paneState.items.size} items • ${stringResource(R.string.free_space_label, formatBytes(paneState.freeSpaceBytes))}"
+                                    },
+                                    fontSize = 10.sp,
+                                    lineHeight = 12.sp,
+                                    color = pillColors.textMuted,
                                     maxLines = 1,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .clickable { onNavigateToDir(crumb.path) }
-                                        .padding(horizontal = 4.dp, vertical = 4.dp)
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(start = 3.dp)
                                 )
-                                if (!isLast) {
+                            }
+                        }
+
+                        // Option 2: Monochrome neutral Active pill/dot hint (no colored border)
+                        if (isActive) {
+                            Surface(
+                                color = pillColors.pill,
+                                shape = CircleShape,
+                                border = BorderStroke(1.dp, pillColors.borderStrong),
+                                modifier = Modifier
+                                    .padding(horizontal = 2.dp)
+                                    .testTag("active_pane_badge_${paneId.name.lowercase()}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(
+                                        horizontal = if (isCompactPane) 6.dp else 7.dp,
+                                        vertical = 3.dp
+                                    ),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(6.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.onSurface)
+                                    )
+                                    if (!isCompactPane) {
+                                        Text(
+                                            text = stringResource(R.string.badge_active_pane),
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Collapsible Category Filter Funnel Button
+                        val filterActive = showCategoryFilters || paneState.categoryFilter != null
+                        IconButton(
+                            onClick = {
+                                onFocusPane()
+                                showCategoryFilters = !showCategoryFilters
+                            },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("filter_toggle_${paneId.name.lowercase()}")
+                        ) {
+                            Surface(
+                                color = if (filterActive) pillColors.accent.copy(alpha = 0.16f) else pillColors.pill,
+                                shape = RoundedCornerShape(9.dp),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (filterActive) pillColors.accent else pillColors.borderSubtle
+                                ),
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
                                     Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(12.dp),
-                                        tint = MaterialTheme.colorScheme.outline
+                                        imageVector = Icons.Default.FilterList,
+                                        contentDescription = stringResource(R.string.cd_filter_categories),
+                                        tint = if (filterActive) pillColors.accent
+                                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(15.dp)
                                     )
                                 }
                             }
@@ -518,16 +646,16 @@ fun FilePaneView(
                             ) {
                                 Surface(
                                     color = pillColors.pill,
-                                    shape = CircleShape,
+                                    shape = RoundedCornerShape(9.dp),
                                     border = BorderStroke(1.dp, pillColors.borderSubtle),
-                                    modifier = Modifier.size(30.dp)
+                                    modifier = Modifier.size(28.dp)
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(
                                             imageVector = Icons.Default.MoreVert,
                                             contentDescription = stringResource(R.string.cd_pane_options, paneId.title),
                                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(16.dp)
+                                            modifier = Modifier.size(15.dp)
                                         )
                                     }
                                 }
@@ -893,15 +1021,21 @@ fun FilePaneView(
                 }
             }
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            HorizontalDivider(color = pillColors.borderSubtle)
 
-            // 4. File List or Grid Content
-            CategoryFilterRow(
-                selected = paneState.categoryFilter,
-                everywhere = categoryEverywhere,
-                onSelect = onCategoryFilterChange,
-                onToggleScope = onCategoryScopeToggle
-            )
+            // 4. Collapsible Category Filter Row (expanded via Funnel toggle or active filter)
+            AnimatedVisibility(
+                visible = showCategoryFilters || paneState.categoryFilter != null,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
+                CategoryFilterRow(
+                    selected = paneState.categoryFilter,
+                    everywhere = categoryEverywhere,
+                    onSelect = onCategoryFilterChange,
+                    onToggleScope = onCategoryScopeToggle
+                )
+            }
 
             PullToRefreshBox(
                 isRefreshing = paneState.isLoading,
@@ -909,6 +1043,7 @@ fun FilePaneView(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
+                    .nestedScroll(dockScrollConnection)
                     .onGloballyPositioned { coords ->
                         listOriginInRoot = coords.positionInRoot()
                         dragDropState.registerListArea(paneId, coords.boundsInRoot())
@@ -985,7 +1120,12 @@ fun FilePaneView(
                         modifier = Modifier
                             .fillMaxSize()
                             .testTag("file_list_${paneId.name.lowercase()}"),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        contentPadding = PaddingValues(
+                            start = 8.dp,
+                            end = 8.dp,
+                            top = 4.dp,
+                            bottom = 6.dp + bottomOverlayClearanceDp
+                        ),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         if (dragDropState.isDragging && parentPath != null) {
@@ -1014,6 +1154,8 @@ fun FilePaneView(
                                 isBusy = OperationManager.pathsOverlap(setOf(item.path), busyPaths),
                                 isHoveredAsDropFolder = isHoveredFolder,
                                 dragDropState = dragDropState,
+                                newDownloadCount = if (item.isDirectory) (recentFolderNewCounts[item.path] ?: 0) else 0,
+                                isNewDownload = !item.isDirectory && item.path in recentFilePaths,
                                 onTapItem = {
                                     onFocusPane()
                                     if (paneState.selectedPaths.isNotEmpty()) {
@@ -1040,6 +1182,7 @@ fun FilePaneView(
                                     onTransferSingleToOpposite(item, DropActionMode.COPY)
                                 },
                                 onOpenInPhoneGallery = { onOpenInPhoneGallery(item) },
+                                onInstallApk = { onRequestInstallApk(item) },
                                 onInspect = { onInspectDetails(item) },
                                 onRename = { onRequestRenameItem(item) },
                                 onCompressZip = { onRequestCompressItems(listOf(item.path)) },
@@ -1058,7 +1201,12 @@ fun FilePaneView(
                         modifier = Modifier
                             .fillMaxSize()
                             .testTag("file_grid_${paneId.name.lowercase()}"),
-                        contentPadding = PaddingValues(8.dp),
+                        contentPadding = PaddingValues(
+                            start = 8.dp,
+                            end = 8.dp,
+                            top = 8.dp,
+                            bottom = 8.dp + bottomOverlayClearanceDp
+                        ),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
@@ -1088,6 +1236,8 @@ fun FilePaneView(
                                 isBusy = OperationManager.pathsOverlap(setOf(item.path), busyPaths),
                                 isHoveredAsDropFolder = isHoveredFolder,
                                 dragDropState = dragDropState,
+                                newDownloadCount = if (item.isDirectory) (recentFolderNewCounts[item.path] ?: 0) else 0,
+                                isNewDownload = !item.isDirectory && item.path in recentFilePaths,
                                 onTapItem = {
                                     onFocusPane()
                                     if (paneState.selectedPaths.isNotEmpty()) {
@@ -1113,19 +1263,14 @@ fun FilePaneView(
                                 onCopyToOpposite = {
                                     onTransferSingleToOpposite(item, DropActionMode.COPY)
                                 },
+                                onInstallApk = { onRequestInstallApk(item) },
                                 onShowInFolder = if (categoryEverywhere) ({ onShowInFolder(item) }) else null
                             )
                         }
                     }
                 }
             }
-
-            // 5. Frosted Matte Storage Footer Bar
-            StorageFooterStrip(
-                freeBytes = paneState.freeSpaceBytes,
-                totalBytes = paneState.totalSpaceBytes,
-                currentPath = paneState.currentPath
-            )
+        }
         }
     }
 }
@@ -1139,6 +1284,8 @@ private fun FileListRowItem(
     isBusy: Boolean,
     isHoveredAsDropFolder: Boolean,
     dragDropState: DualPaneDragDropState,
+    newDownloadCount: Int = 0,
+    isNewDownload: Boolean = false,
     onTapItem: () -> Unit,
     onLongPressSelect: () -> Unit,
     onToggleSelect: () -> Unit,
@@ -1146,6 +1293,7 @@ private fun FileListRowItem(
     onMoveToOpposite: () -> Unit,
     onCopyToOpposite: () -> Unit,
     onOpenInPhoneGallery: () -> Unit,
+    onInstallApk: () -> Unit = {},
     onInspect: () -> Unit,
     onRename: () -> Unit,
     onCompressZip: () -> Unit,
@@ -1205,7 +1353,7 @@ private fun FileListRowItem(
                     )
                 }
             },
-        shape = CircleShape,
+        shape = RoundedCornerShape(12.dp),
         color = rowColor,
         border = BorderStroke(if (isHoveredAsDropFolder || isSelected) 1.5.dp else 1.dp, rowBorderColor)
     ) {
@@ -1218,7 +1366,7 @@ private fun FileListRowItem(
                 .padding(start = 8.dp, end = 2.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Circular badge: Amber folder / Photo thumb / Bordered file icon / Accent check
+            // Rounded square badge: Amber folder / Photo thumb / Bordered file icon / Accent check
             val categoryColor = fileCategoryTint(item.category)
             val badgeBg = when {
                 isSelected -> pillColors.accent
@@ -1231,10 +1379,10 @@ private fun FileListRowItem(
             }
             Box(
                 modifier = Modifier
-                    .size(34.dp)
-                    .clip(CircleShape)
+                    .size(32.dp)
+                    .clip(RoundedCornerShape(9.dp))
                     .background(badgeBg)
-                    .then(if (badgeBorder != null) Modifier.border(badgeBorder, CircleShape) else Modifier)
+                    .then(if (badgeBorder != null) Modifier.border(badgeBorder, RoundedCornerShape(9.dp)) else Modifier)
                     .clickable { onToggleSelect() }
                     .testTag("select_icon_${item.name}"),
                 contentAlignment = Alignment.Center
@@ -1279,17 +1427,58 @@ private fun FileListRowItem(
 
             Spacer(modifier = Modifier.width(10.dp))
 
-            // File Name (14sp bold) & one-line meta (11sp)
+            // File Name (13.5sp bold) + NEW/folder-new pill + one-line meta (11sp)
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = item.name,
-                    fontSize = 14.sp,
-                    lineHeight = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Text(
+                        text = item.name,
+                        fontSize = 13.5.sp,
+                        lineHeight = 17.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (isNewDownload) {
+                        Surface(
+                            color = pillColors.accent,
+                            contentColor = pillColors.onAccent,
+                            shape = CircleShape,
+                            modifier = Modifier.testTag("new_file_badge_${item.name}")
+                        ) {
+                            Text(
+                                text = stringResource(R.string.badge_new_upper),
+                                fontSize = 9.sp,
+                                lineHeight = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                            )
+                        }
+                    } else if (newDownloadCount > 0) {
+                        Surface(
+                            color = pillColors.amberBg,
+                            contentColor = pillColors.amberFg,
+                            shape = CircleShape,
+                            modifier = Modifier.testTag("new_folder_badge_${item.name}")
+                        ) {
+                            Text(
+                                text = stringResource(R.string.badge_new_count, newDownloadCount),
+                                fontSize = 9.sp,
+                                lineHeight = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                            )
+                        }
+                    }
+                }
                 Text(
                     text = if (isHoveredAsDropFolder) "Drop inside" else buildString {
                         // In the category view, tell the user which folder the file lives in.
@@ -1337,6 +1526,23 @@ private fun FileListRowItem(
                                 onShowInFolder()
                             }
                         )
+                    }
+                    if (item.extension.equals("apk", ignoreCase = true)) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.action_install_apk)) },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Default.InstallMobile,
+                                    contentDescription = null,
+                                    tint = pillColors.accent
+                                )
+                            },
+                            onClick = {
+                                showItemMenu = false
+                                onInstallApk()
+                            }
+                        )
+                        HorizontalDivider()
                     }
                     if (item.isPhoto || item.isVideo) {
                         DropdownMenuItem(
@@ -1515,12 +1721,15 @@ private fun FileGridCardItem(
     isBusy: Boolean,
     isHoveredAsDropFolder: Boolean,
     dragDropState: DualPaneDragDropState,
+    newDownloadCount: Int = 0,
+    isNewDownload: Boolean = false,
     onTapItem: () -> Unit,
     onLongPressSelect: () -> Unit,
     onToggleSelect: () -> Unit,
     onStartDrag: (Offset) -> Unit,
     onMoveToOpposite: () -> Unit,
     onCopyToOpposite: () -> Unit,
+    onInstallApk: () -> Unit = {},
     onShowInFolder: (() -> Unit)? = null
 ) {
     val haptics = LocalHapticFeedback.current
@@ -1708,9 +1917,16 @@ private fun FileGridCardItem(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = item.formattedSize(),
+                        text = buildString {
+                            append(item.formattedSize())
+                            if (isNewDownload) append(" • NEW")
+                            else if (newDownloadCount > 0) append(" • $newDownloadCount new")
+                        },
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = if (isNewDownload || newDownloadCount > 0) pillColors.accent
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
                 Box {
@@ -1732,6 +1948,13 @@ private fun FileGridCardItem(
                         containerColor = pillColors.menu,
                         border = BorderStroke(1.dp, pillColors.borderStrong)
                     ) {
+                        if (item.extension.equals("apk", ignoreCase = true)) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.action_install_apk)) },
+                                leadingIcon = { Icon(Icons.Default.InstallMobile, contentDescription = null, tint = pillColors.accent) },
+                                onClick = { showGridMenu = false; onInstallApk() }
+                            )
+                        }
                         if (onShowInFolder != null) {
                             DropdownMenuItem(
                                 text = { Text("Show in folder") },
@@ -2023,70 +2246,6 @@ private fun EmptyPaneState(
         }
     }
 }
-
-@Composable
-private fun StorageFooterStrip(
-    freeBytes: Long,
-    totalBytes: Long,
-    currentPath: String
-) {
-    val pillColors = LocalPillUiColors.current
-    val usedBytes = (totalBytes - freeBytes).coerceAtLeast(0L)
-    val usedFraction = if (totalBytes > 0) {
-        (usedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0.05f, 0.98f)
-    } else 0.18f
-
-    Surface(
-        color = Color.Transparent,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            HorizontalDivider(color = pillColors.borderSubtle)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    LinearProgressIndicator(
-                        progress = { usedFraction },
-                        modifier = Modifier
-                            .width(42.dp)
-                            .height(5.dp)
-                            .clip(CircleShape),
-                        color = pillColors.accent,
-                        trackColor = pillColors.pill
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    if (totalBytes > 0) {
-                        Text(
-                            text = "${formatBytes(freeBytes)} free",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                }
-
-                Text(
-                    text = "/${File(currentPath).name}",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-    }
-}
-
 
 /**
  * Shown at the top of the list while dragging inside a sub-folder. Hover it to go up one level,

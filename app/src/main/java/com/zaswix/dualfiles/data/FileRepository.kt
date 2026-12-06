@@ -27,6 +27,8 @@ import com.zaswix.dualfiles.model.ImportResult
 import com.zaswix.dualfiles.model.ItemTransferResult
 import com.zaswix.dualfiles.model.ItemTransferStatus
 import com.zaswix.dualfiles.model.ListingResult
+import com.zaswix.dualfiles.model.RecentDownloadEntry
+import com.zaswix.dualfiles.model.RecentDownloadsSnapshot
 import com.zaswix.dualfiles.model.SortOption
 import com.zaswix.dualfiles.model.StorageRoot
 import com.zaswix.dualfiles.model.TransferBatchResult
@@ -2271,6 +2273,7 @@ class FileRepository(
             "py" -> "text/x-python"
             "sql" -> "application/sql"
             "zip" -> "application/zip"
+            "apk" -> "application/vnd.android.package-archive"
             else -> MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext.lowercase())
                 ?: "application/octet-stream"
         }
@@ -2576,5 +2579,106 @@ class FileRepository(
             }
             digest.digest().joinToString("") { "%02x".format(it) }
         }.getOrDefault("Unavailable")
+    }
+
+    /**
+     * Lightweight bounded scan of common download & media folders across storage roots
+     * to highlight recently downloaded files/videos/APKs and which folder contains them.
+     */
+    suspend fun scanRecentDownloads(
+        rootPaths: List<String>,
+        seenCutoffMs: Long,
+        dismissedPaths: Set<String>,
+        nowMs: Long = System.currentTimeMillis(),
+        windowMs: Long = 24L * 60L * 60L * 1000L
+    ): RecentDownloadsSnapshot = withContext(Dispatchers.IO) {
+        val effectiveCutoff = maxOf(nowMs - windowMs, seenCutoffMs)
+        val tempDownloadSuffixes = setOf("crdownload", "part", "tmp", "download", "pending")
+        val prioritySubdirs = listOf("Download", "Downloads", "Documents", "Movies", "Pictures", "DCIM", "Music", "Telegram")
+
+        val normalizedRoots = rootPaths
+            .mapNotNull { runCatching { File(it).canonicalPath }.getOrNull() }
+            .distinct()
+
+        val foundEntries = mutableListOf<RecentDownloadEntry>()
+        val folderCounts = linkedMapOf<String, Int>()
+        val newFilePaths = linkedSetOf<String>()
+        var dirsScanned = 0
+        var filesVisited = 0
+
+        for (rootPath in normalizedRoots) {
+            val rootFile = File(rootPath)
+            if (!rootFile.isDirectory || !rootFile.canRead()) continue
+
+            val queue = ArrayDeque<Pair<File, Int>>()
+            // Direct files in root itself + priority download folders (shallow depth <= 2)
+            queue.addLast(rootFile to 0)
+            for (subName in prioritySubdirs) {
+                val sub = File(rootFile, subName)
+                if (sub.isDirectory && sub.canRead() && !isSymlink(sub)) {
+                    queue.addLast(sub to 1)
+                }
+            }
+
+            val visitedCanonicalDirs = HashSet<String>()
+            while (queue.isNotEmpty() && dirsScanned < 200 && filesVisited < 3000) {
+                val (dir, depth) = queue.removeFirst()
+                val dirCanonical = runCatching { dir.canonicalPath }.getOrNull() ?: continue
+                if (!visitedCanonicalDirs.add(dirCanonical)) continue
+                dirsScanned++
+
+                val children = runCatching { dir.listFiles() }.getOrNull() ?: continue
+                for (child in children) {
+                    if (filesVisited++ >= 3000) break
+                    val name = child.name
+                    if (name.startsWith(".") || name == TRASH_DIR_NAME) continue
+                    if (isSymlink(child)) continue
+
+                    if (child.isDirectory) {
+                        val relLower = child.absolutePath.lowercase()
+                        if (relLower.contains("/android/data") || relLower.contains("/android/obb")) continue
+                        if (depth in 1..2) {
+                            queue.addLast(child to (depth + 1))
+                        }
+                    } else if (child.isFile) {
+                        val ext = child.extension.lowercase()
+                        if (ext in tempDownloadSuffixes || name.startsWith(".pending-")) continue
+                        val modified = child.lastModified()
+                        val path = child.absolutePath
+                        if (modified >= effectiveCutoff && path !in dismissedPaths && modified <= nowMs + 60_000L) {
+                            val parent = child.parentFile ?: continue
+                            val category = categorizeFile(child)
+                            val entry = RecentDownloadEntry(
+                                filePath = path,
+                                fileName = name,
+                                folderPath = parent.absolutePath,
+                                folderName = parent.name.ifBlank { rootFile.name },
+                                category = category,
+                                sizeBytes = child.length(),
+                                lastModified = modified
+                            )
+                            foundEntries.add(entry)
+                            newFilePaths.add(path)
+
+                            // Propagate count up to root so parent folders (e.g. Download) also show the badge.
+                            var cursor: File? = parent
+                            while (cursor != null) {
+                                val cursorPath = cursor.absolutePath
+                                val cursorCanonical = runCatching { cursor.canonicalPath }.getOrNull() ?: cursorPath
+                                folderCounts[cursorPath] = (folderCounts[cursorPath] ?: 0) + 1
+                                if (cursorCanonical == rootPath) break
+                                cursor = cursor.parentFile
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        RecentDownloadsSnapshot(
+            entries = foundEntries.sortedByDescending { it.lastModified }.take(25),
+            folderNewCounts = folderCounts,
+            newFilePaths = newFilePaths
+        )
     }
 }

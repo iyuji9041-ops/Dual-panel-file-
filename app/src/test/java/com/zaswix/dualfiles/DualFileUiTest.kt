@@ -233,4 +233,65 @@ class DualFileUiTest {
         assertEquals(rootPath, vm.uiState.value.leftPane.currentPath)
         assertFalse(vm.navigateUp(PaneId.LEFT))
     }
+
+    @Test
+    fun `active pane shows monochrome badge, funnel expands filters, and new badges render`() {
+        val items = sampleItems(4)
+        val folderPath = items.first().path
+        val filePath = items.last().path
+        val dragState = DualPaneDragDropState { _, _, _ -> }
+
+        composeRule.setContent {
+            DualFilesTheme(paletteStyle = com.zaswix.dualfiles.ui.theme.MaterialPaletteStyle.WARM_ESPRESSO) {
+                FilePaneView(
+                    paneState = PaneState(
+                        paneId = PaneId.LEFT,
+                        currentPath = "/storage/emulated/0/Test",
+                        rootPath = "/storage/emulated/0",
+                        rootTitle = "Internal",
+                        items = items
+                    ),
+                    isActive = true,
+                    storageRoots = emptyList(),
+                    dragDropState = dragState,
+                    recentFolderNewCounts = mapOf(folderPath to 2),
+                    recentFilePaths = setOf(filePath),
+                    onFocusPane = {},
+                    onNavigateToDir = {},
+                    onNavigateUp = {},
+                    onSwitchRoot = {},
+                    onToggleSelection = {},
+                    onSelectAll = {},
+                    onClearSelection = {},
+                    onSearchQueryChange = {},
+                    onSortOptionChange = {},
+                    onToggleViewMode = {},
+                    onStartDragItem = { _, _ -> },
+                    onOpenItem = {},
+                    onOpenInPhoneGallery = {},
+                    onInspectDetails = {},
+                    onRequestCreateFolder = {},
+                    onRequestCreateFile = {},
+                    onRequestPickPhotosVideos = {},
+                    onRequestImportFiles = {},
+                    onRequestRenameItem = {},
+                    onRequestDeleteItems = {},
+                    onCategoryFilterChange = {},
+                    onRequestCompressItems = {},
+                    onRequestExtractZip = { _, _ -> },
+                    onTransferSelectedToOpposite = {},
+                    onTransferSingleToOpposite = { _, _ -> }
+                )
+            }
+        }
+
+        // Option 2 active indicator + NEW badges on downloaded file & folder
+        composeRule.onNodeWithTag("active_pane_badge_left").assertIsDisplayed()
+        composeRule.onNodeWithTag("new_folder_badge_Folder_1").assertIsDisplayed()
+        composeRule.onNodeWithTag("new_file_badge_File_4.txt").assertIsDisplayed()
+
+        // Collapsible filter chips start hidden and appear on Funnel click
+        composeRule.onNodeWithTag("filter_toggle_left").performClick()
+        composeRule.onNodeWithText("Photo").assertIsDisplayed()
+    }
 }
