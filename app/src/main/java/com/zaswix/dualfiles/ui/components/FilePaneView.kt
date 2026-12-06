@@ -13,6 +13,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -126,6 +127,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.res.stringResource
@@ -386,8 +388,8 @@ fun FilePaneView(
             .onGloballyPositioned { coords ->
                 dragDropState.registerPaneBounds(paneId, coords.boundsInRoot())
             }
-            .clickable(interactionSource = null, indication = null) {
-                onFocusPane()
+            .pointerInput(Unit) {
+                detectTapGestures(onTap = { onFocusPane() })
             },
         color = containerBgColor,
         shape = RoundedCornerShape(18.dp),
@@ -565,12 +567,13 @@ fun FilePaneView(
 
                         // Option 2: Monochrome neutral Active pill/dot hint (no colored border)
                         if (isActive) {
-                            Surface(
-                                color = pillColors.pill,
-                                shape = CircleShape,
-                                border = BorderStroke(1.dp, pillColors.borderStrong),
+                            Box(
                                 modifier = Modifier
                                     .padding(horizontal = 2.dp)
+                                    .clip(CircleShape)
+                                    .background(pillColors.pill)
+                                    .border(1.dp, pillColors.borderStrong, CircleShape)
+                                    .semantics(mergeDescendants = true) {}
                                     .testTag("active_pane_badge_${paneId.name.lowercase()}")
                             ) {
                                 Row(
@@ -1444,14 +1447,16 @@ private fun FileListRowItem(
                         modifier = Modifier.weight(1f, fill = false)
                     )
                     if (isNewDownload) {
-                        Surface(
-                            color = pillColors.accent,
-                            contentColor = pillColors.onAccent,
-                            shape = CircleShape,
-                            modifier = Modifier.testTag("new_file_badge_${item.name}")
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(pillColors.accent)
+                                .semantics(mergeDescendants = true) {}
+                                .testTag("new_file_badge_${item.name}")
                         ) {
                             Text(
                                 text = stringResource(R.string.badge_new_upper),
+                                color = pillColors.onAccent,
                                 fontSize = 9.sp,
                                 lineHeight = 11.sp,
                                 fontWeight = FontWeight.Bold,
@@ -1461,14 +1466,16 @@ private fun FileListRowItem(
                             )
                         }
                     } else if (newDownloadCount > 0) {
-                        Surface(
-                            color = pillColors.amberBg,
-                            contentColor = pillColors.amberFg,
-                            shape = CircleShape,
-                            modifier = Modifier.testTag("new_folder_badge_${item.name}")
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(pillColors.amberBg)
+                                .semantics(mergeDescendants = true) {}
+                                .testTag("new_folder_badge_${item.name}")
                         ) {
                             Text(
                                 text = stringResource(R.string.badge_new_count, newDownloadCount),
+                                color = pillColors.amberFg,
                                 fontSize = 9.sp,
                                 lineHeight = 11.sp,
                                 fontWeight = FontWeight.Bold,

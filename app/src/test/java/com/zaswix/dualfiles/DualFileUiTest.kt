@@ -288,19 +288,12 @@ class DualFileUiTest {
         }
 
         // Option 2 active indicator + NEW badges on downloaded file & folder
-        try {
-            composeRule.onNodeWithTag("active_pane_badge_left").assertIsDisplayed()
-            composeRule.onNodeWithTag("new_folder_badge_Folder_1").assertIsDisplayed()
-            composeRule.onNodeWithTag("new_file_badge_File_4.txt").assertIsDisplayed()
+        composeRule.onNodeWithTag("active_pane_badge_left").assertIsDisplayed()
+        composeRule.onNodeWithTag("new_folder_badge_Folder_1").assertIsDisplayed()
+        composeRule.onNodeWithTag("new_file_badge_File_4.txt").assertIsDisplayed()
 
-            // Collapsible filter chips start hidden and appear on Funnel click
-            composeRule.onNodeWithTag("filter_toggle_left").performClick()
-            composeRule.onNodeWithText("Photo").assertIsDisplayed()
-        } catch (err: AssertionError) {
-            throw AssertionError(
-                "${err.message}\n--- TREE ---\n${composeRule.onRoot(useUnmergedTree = true).printToString()}",
-                err
-            )
-        }
+        // Collapsible filter chips start hidden and appear on Funnel click
+        composeRule.onNodeWithTag("filter_toggle_left").performClick()
+        composeRule.onNodeWithText("Photo").assertIsDisplayed()
     }
 }
