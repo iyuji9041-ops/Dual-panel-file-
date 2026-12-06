@@ -1,6 +1,5 @@
 package com.zaswix.dualfiles.ui.theme
 
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
@@ -337,7 +336,7 @@ val AppShapes = Shapes(
 
 @Composable
 fun DualFilesTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
+    darkTheme: Boolean = !paletteStyle.isLight,
     paletteStyle: MaterialPaletteStyle = MaterialPaletteStyle.TONAL_SLATE_DARK,
     content: @Composable () -> Unit
 ) {
