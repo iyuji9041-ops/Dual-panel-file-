@@ -329,9 +329,9 @@ fun DualFileManagerScreen(
                     activeDriveBadge = if (activeSelCount > 0) {
                         "$activeSelCount selected"
                     } else if (uiState.activePane == PaneId.LEFT) {
-                        "Drive A"
+                        "Left"
                     } else {
-                        "Drive B"
+                        "Right"
                     },
                     hasSelectionBadge = activeSelCount > 0,
                     itemCount = activePaneState.items.size,

@@ -1,5 +1,25 @@
 # Changelog
 
+## [1.4.0] - 2026-12-20
+
+### Changed (daily-use)
+- First launch now opens **real storage**: left pane = Internal Storage, right pane = SD card / USB if present, otherwise Internal Storage opened at `Download`. The old private "Storage Drive A/B" sandbox and its empty demo folders are gone (it is only a fallback while "All files access" is not granted).
+- Panes that were saved inside the old sandbox are moved to real storage automatically, also right after "All files access" is granted.
+- Top bar badge shows "Left" / "Right" instead of "Drive A / Drive B".
+
+### Fixed
+- Fixed `LazyColumn` duplicate key crash in New Downloads sheet (`scanRecentDownloads` now shares `visitedCanonicalDirs` across overlapping roots, sorts roots outermost-first, deduplicates by canonical file path, and the UI guards with `distinctBy`).
+- Fixed silent 64 KB text editor truncation data-loss bug: files up to 256 KB can be previewed read-only with a clear notice, and only files ≤ 64 KB can be edited and saved in full.
+- Added confirmation dialogs before **Delete forever** and **Empty bin** in Recycle Bin, and disabled silent automatic 30-day trash purging on app launch.
+- Hardened ZIP creation: free-space pre-check (64 MB safety margin), automatic unique names for duplicate filenames across folders, `fsync` before closing/renaming, post-write `ZipFile` integrity verification, rejecting all-skipped empty archives, and listing skipped items in Operation Details.
+- Gallery / MediaStore index is updated after copy, move, delete (Recycle Bin & direct delete), restore from Recycle Bin, rename, undo (including `(restored)` filenames), new file, text save, ZIP extract and import.
+- Keep non-empty legacy app folders reachable in the storage picker after upgrading from v1.3.x, and canonicalize paths in `isAppSandboxPath()`.
+- Launcher icon is now a transparent vector (was a 1024 px JPG, which also broke the themed/monochrome icon). Removed the unused 700 KB storage banner image.
+- Theme renamed from template name `Theme.MyApplication` to `Theme.DualFiles`; version aligned to 1.4.0 (code 5).
+
+### Security
+- Blocked destructive Shizuku operations (`move`, `delete`, `rename`) on raw symlinks and aligned `rename()` filename validation with `validateFileName()`.
+
 ## [1.1.0] - 2026-12-04
 
 ### Added

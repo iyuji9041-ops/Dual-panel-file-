@@ -113,9 +113,15 @@
 
     <!-- Recycle Bin -->
     <string name="recycle_bin_title">Recycle Bin</string>
-    <string name="recycle_bin_empty">Nothing here. Deleted files wait here for 30 days before they are removed for good.</string>
-    <string name="recycle_bin_space_warning">Warning: Items in the Recycle Bin still use %1$s of storage on their original volumes until emptied or auto-removed after 30 days.</string>
+    <string name="recycle_bin_empty">Nothing here. Deleted items stay safely in the Recycle Bin until you restore or permanently delete them.</string>
+    <string name="recycle_bin_space_warning">Warning: Items in the Recycle Bin still use %1$s of storage on their original volumes until you empty or permanently delete them.</string>
     <string name="action_empty_bin">Empty bin</string>
+    <string name="action_delete_forever">Delete forever</string>
+    <string name="confirm_delete_forever_title">Delete permanently?</string>
+    <string name="confirm_delete_forever_body">\'%1$s\' will be permanently removed and cannot be restored.</string>
+    <string name="confirm_empty_bin_title">Empty Recycle Bin?</string>
+    <string name="confirm_empty_bin_body">This will permanently delete %1$d item(s) (%2$s). This cannot be undone.</string>
+    <string name="readonly_large_text_notice">Read-only preview (file is larger than 64 KB) to prevent accidental truncation.</string>
     <string name="cd_restore_item">Restore %1$s</string>
     <string name="cd_delete_forever">Delete %1$s forever</string>
 

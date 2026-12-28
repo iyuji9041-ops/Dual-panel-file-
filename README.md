@@ -45,7 +45,7 @@ DualFiles Material declares **no `INTERNET` permission** and has zero network ca
 ## Known Limitations
 
 - **Restricted System Folders (`Android/data` & `Android/obb`)**: Android 11+ blocks direct filesystem access to other apps' private `Android/data` and `Android/obb` directories. DualFiles Material offers an optional **Shizuku** integration (user-initiated only) as well as a **Grant folder access (SAF)** button (`OpenDocumentTree`); note that inside Shizuku-protected folders Replace/Undo/archive extract/text edit are intentionally omitted.
-- **Local & Removable Storage Only**: No cloud drives, SMB, FTP, or WebDAV in v1.1.0.
+- **Local & Removable Storage Only**: No cloud drives, SMB, FTP, or WebDAV in v1.4.0.
 - **ZIP Archives Only**: `.zip` creation and extraction are supported; `.rar`, `.7z`, and `.tar` are not yet supported.
 
 ## Building & Verification

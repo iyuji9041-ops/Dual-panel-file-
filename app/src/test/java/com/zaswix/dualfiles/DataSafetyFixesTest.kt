@@ -266,4 +266,84 @@ class DataSafetyFixesTest {
         )
         assertTrue(afterSeen.entries.isEmpty())
     }
+
+    @Test
+    fun scanRecentDownloads_deduplicatesEntriesAcrossOverlappingRoots() = runTest {
+        val now = 1_800_000_000_000L
+        val downloadDir = File(tempVolume, "Download").apply { mkdirs() }
+        val apkFile = File(downloadDir, "Zaswix-Hub-v3.2.7-release.apk").apply {
+            writeText("apk")
+            setLastModified(now - 60_000L)
+        }
+
+        // Pass nested child root BOTH before and after parent root, mirroring getStorageRoots()
+        // which includes both /storage/emulated/0 and /storage/emulated/0/Download.
+        val snap = repo.scanRecentDownloads(
+            rootPaths = listOf(downloadDir.absolutePath, tempVolume.absolutePath),
+            seenCutoffMs = 0L,
+            dismissedPaths = emptySet(),
+            nowMs = now
+        )
+
+        val matchingEntries = snap.entries.filter { it.filePath == apkFile.absolutePath }
+        assertEquals("Each file must appear only once across overlapping roots", 1, matchingEntries.size)
+        assertEquals("Folder badge count must not be double-counted", 1, snap.folderNewCounts[downloadDir.absolutePath])
+        assertEquals("Outer root badge count must still be propagated", 1, snap.folderNewCounts[tempVolume.absolutePath])
+        assertEquals(snap.entries.size, snap.entries.map { it.filePath }.distinct().size)
+    }
+
+    @Test
+    fun compressToZip_keepsDuplicateFilenamesFromDifferentFolders() = runTest {
+        val dirA = File(tempVolume, "folder_a").apply { mkdirs() }
+        val dirB = File(tempVolume, "folder_b").apply { mkdirs() }
+        val outDir = File(tempVolume, "zip_out").apply { mkdirs() }
+        val fileA = File(dirA, "photo.txt").apply { writeText("from A") }
+        val fileB = File(dirB, "photo.txt").apply { writeText("from B") }
+
+        val res = repo.compressToZip(
+            sourcePaths = listOf(fileA.absolutePath, fileB.absolutePath),
+            destinationDirPath = outDir.absolutePath,
+            archiveName = "dupes"
+        ).getOrThrow()
+
+        java.util.zip.ZipFile(File(res.archive.path)).use { zip ->
+            val names = zip.entries().asSequence().map { it.name }.toList()
+            assertEquals(2, names.size)
+            assertTrue("photo.txt" in names)
+            assertTrue("photo_1.txt" in names)
+            val contentA = zip.getInputStream(zip.getEntry("photo.txt")).bufferedReader().readText()
+            val contentB = zip.getInputStream(zip.getEntry("photo_1.txt")).bufferedReader().readText()
+            assertEquals("from A", contentA)
+            assertEquals("from B", contentB)
+        }
+    }
+
+    @Test
+    fun compressToZip_failsCleanlyWhenNoReadableFilesExist() = runTest {
+        val outDir = File(tempVolume, "zip_empty").apply { mkdirs() }
+        val missing = File(tempVolume, "does_not_exist.txt")
+
+        val res = repo.compressToZip(
+            sourcePaths = listOf(missing.absolutePath),
+            destinationDirPath = outDir.absolutePath,
+            archiveName = "empty_archive"
+        )
+
+        assertTrue("ZIP with zero readable files should fail instead of writing an empty archive", res.isFailure)
+        assertTrue(outDir.listFiles().orEmpty().isEmpty())
+    }
+
+    @Test
+    fun inspectFileDetails_marksFilesOver64KbAsReadOnlyPreview() = runTest {
+        val small = File(tempVolume, "small.txt").apply { writeText("a".repeat(1024)) }
+        val large = File(tempVolume, "large.txt").apply { writeText("b".repeat(70 * 1024)) }
+
+        val smallDetails = repo.inspectFileDetails(small.absolutePath).getOrThrow()
+        assertTrue(smallDetails.isEditableText)
+        assertEquals(1024, smallDetails.readableTextContent?.length)
+
+        val largeDetails = repo.inspectFileDetails(large.absolutePath).getOrThrow()
+        assertFalse("Files > 64 KB must be read-only to avoid silent truncation", largeDetails.isEditableText)
+        assertEquals(70 * 1024, largeDetails.readableTextContent?.length)
+    }
 }

@@ -3,6 +3,7 @@ package com.zaswix.dualfiles.data
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.media.MediaScannerConnection
 import android.os.Build
 import android.os.Environment
 import android.os.StatFs
@@ -81,12 +82,15 @@ class FileRepository(
     companion object {
         private const val TRASH_DIR_NAME = ".dualfiles_trash"
         private const val META_FILE_NAME = ".meta"
+        private const val MEDIA_SCAN_MAX_PATHS = 5_000
         private const val IO_BUFFER_BYTES = 64 * 1024
         private const val CHECKSUM_VERIFY_MAX_BYTES = 32L * 1024 * 1024
         private const val MAX_FILE_NAME_UTF8_BYTES = 255
         private const val MAX_ZIP_ENTRIES = 10_000
         private const val MAX_ZIP_UNCOMPRESSED_BYTES = 2L * 1024 * 1024 * 1024
-        private const val ZIP_FREE_SPACE_MARGIN_BYTES = 8L * 1024 * 1024
+        private const val ZIP_FREE_SPACE_MARGIN_BYTES = 64L * 1024 * 1024
+        private const val MAX_PREVIEW_TEXT_BYTES = 256 * 1024
+        private const val MAX_EDITABLE_TEXT_BYTES = 64 * 1024
         private const val MAX_SEARCH_DEPTH = 5
         private const val MAX_SEARCH_RESULTS = 500
         private const val MAX_SEARCH_DURATION_MS = 2500L
@@ -199,7 +203,6 @@ class FileRepository(
 
     init {
         removeLegacyDemoFilesIfPresent()
-        ensureCleanStandardDirectories()
     }
 
     private fun removeLegacyDemoFilesIfPresent() {
@@ -208,15 +211,6 @@ class FileRepository(
             File(baseWorkspaceDir, "Drive_A_Workspace").deleteRecursively()
             File(baseWorkspaceDir, "Drive_B_Vault").deleteRecursively()
             legacyMarker.delete()
-        }
-    }
-
-    private fun ensureCleanStandardDirectories() {
-        listOf("Photos", "Videos", "Documents", "Downloads").forEach { dirName ->
-            File(driveADir, dirName).mkdirs()
-        }
-        listOf("Backup", "Archives", "Media").forEach { dirName ->
-            File(driveBDir, dirName).mkdirs()
         }
     }
 
@@ -250,51 +244,57 @@ class FileRepository(
         return result
     }
 
+    /** True when [path] lives inside this app's private storage (old "Storage Drive A/B" sandbox). */
+    fun isAppSandboxPath(path: String): Boolean {
+        val p = runCatching { File(path).canonicalPath }.getOrDefault(File(path).absolutePath)
+        return listOfNotNull(context.getExternalFilesDir(null), context.filesDir).any { base ->
+            val b = runCatching { base.canonicalPath }.getOrDefault(base.absolutePath)
+            p == b || p.startsWith(canonicalPrefix(b))
+        }
+    }
+
+    /**
+     * Real storage first: Internal Storage, SD card / USB, then the common phone folders.
+     * The private app folder is only a fallback while "All files access" is not granted,
+     * so the list is never empty (and non-empty legacy app folders stay reachable after upgrade).
+     */
     fun getStorageRoots(): List<StorageRoot> {
         val roots = mutableListOf<StorageRoot>()
 
-        roots.add(
-            StorageRoot(
-                id = "storage_a",
-                title = "Storage Drive A",
-                subtitle = driveADir.absolutePath,
-                rootPath = driveADir.absolutePath,
-                iconType = "storage_primary"
-            )
-        )
-
-        roots.add(
-            StorageRoot(
-                id = "storage_b",
-                title = "Storage Drive B",
-                subtitle = driveBDir.absolutePath,
-                rootPath = driveBDir.absolutePath,
-                iconType = "storage_vault"
-            )
-        )
-
         val sharedRoot = Environment.getExternalStorageDirectory()
-        if (sharedRoot != null && sharedRoot.exists()) {
-            if (sharedRoot.canRead()) {
+        val hasAccess = StoragePermission.hasAllFilesAccess(context)
+        if (hasAccess && sharedRoot != null && sharedRoot.exists() && sharedRoot.canRead()) {
+            roots.add(
+                StorageRoot(
+                    id = "device_internal",
+                    title = "Internal Storage",
+                    subtitle = sharedRoot.absolutePath,
+                    rootPath = sharedRoot.absolutePath,
+                    iconType = "storage_device"
+                )
+            )
+        }
+
+        if (hasAccess) {
+            for ((title, dir) in removableVolumes()) {
                 roots.add(
                     StorageRoot(
-                        id = "device_internal",
-                        title = "Internal Shared Storage",
-                        subtitle = sharedRoot.absolutePath,
-                        rootPath = sharedRoot.absolutePath,
+                        id = "volume_${dir.name}",
+                        title = title,
+                        subtitle = dir.absolutePath,
+                        rootPath = dir.absolutePath,
                         iconType = "storage_device"
                     )
                 )
             }
 
             val publicFolders = listOf(
-                Triple("dcim", "Phone Camera (DCIM)", Environment.DIRECTORY_DCIM),
-                Triple("pictures", "Phone Pictures", Environment.DIRECTORY_PICTURES),
-                Triple("movies", "Phone Videos (Movies)", Environment.DIRECTORY_MOVIES),
-                Triple("downloads", "Phone Downloads", Environment.DIRECTORY_DOWNLOADS),
-                Triple("documents", "Phone Documents", Environment.DIRECTORY_DOCUMENTS)
+                Triple("dcim", "Camera (DCIM)", Environment.DIRECTORY_DCIM),
+                Triple("pictures", "Pictures", Environment.DIRECTORY_PICTURES),
+                Triple("movies", "Movies", Environment.DIRECTORY_MOVIES),
+                Triple("downloads", "Downloads", Environment.DIRECTORY_DOWNLOADS),
+                Triple("documents", "Documents", Environment.DIRECTORY_DOCUMENTS)
             )
-
             for ((id, label, envType) in publicFolders) {
                 val pubDir = Environment.getExternalStoragePublicDirectory(envType)
                 if (pubDir != null && pubDir.exists() && pubDir.canRead()) {
@@ -309,53 +309,83 @@ class FileRepository(
                     )
                 }
             }
+
+            // Keep previously populated app folders reachable after upgrading from v1.3.x.
+            if (driveADir.list()?.isNotEmpty() == true) {
+                roots.add(
+                    StorageRoot(
+                        id = "legacy_app_a",
+                        title = "Previous App Folder A",
+                        subtitle = driveADir.absolutePath,
+                        rootPath = driveADir.absolutePath,
+                        iconType = "folder_device"
+                    )
+                )
+            }
+            if (driveBDir.list()?.isNotEmpty() == true) {
+                roots.add(
+                    StorageRoot(
+                        id = "legacy_app_b",
+                        title = "Previous App Folder B",
+                        subtitle = driveBDir.absolutePath,
+                        rootPath = driveBDir.absolutePath,
+                        iconType = "folder_device"
+                    )
+                )
+            }
         }
 
-        for ((title, dir) in removableVolumes()) {
+        if (roots.isEmpty()) {
             roots.add(
                 StorageRoot(
-                    id = "volume_${dir.name}",
-                    title = title,
-                    subtitle = dir.absolutePath,
-                    rootPath = dir.absolutePath,
-                    iconType = "storage_device"
+                    id = "app_storage",
+                    title = "App Folder (allow All files access for real storage)",
+                    subtitle = driveADir.absolutePath,
+                    rootPath = driveADir.absolutePath,
+                    iconType = "storage_primary"
                 )
             )
         }
-
-        val photosA = File(driveADir, "Photos").apply { mkdirs() }
-        val videosA = File(driveADir, "Videos").apply { mkdirs() }
-        val docsA = File(driveADir, "Documents").apply { mkdirs() }
-
-        roots.add(
-            StorageRoot(
-                id = "photos_a",
-                title = "Photos Folder",
-                subtitle = "Drive A / Photos",
-                rootPath = photosA.absolutePath,
-                iconType = "folder_media"
-            )
-        )
-        roots.add(
-            StorageRoot(
-                id = "videos_a",
-                title = "Videos Folder",
-                subtitle = "Drive A / Videos",
-                rootPath = videosA.absolutePath,
-                iconType = "folder_video"
-            )
-        )
-        roots.add(
-            StorageRoot(
-                id = "docs_a",
-                title = "Documents Folder",
-                subtitle = "Drive A / Documents",
-                rootPath = docsA.absolutePath,
-                iconType = "folder_docs"
-            )
-        )
-
         return roots
+    }
+
+    // ------------------------------------------------------------------
+    // MEDIA INDEX: File-API changes are invisible to Gallery/MediaStore until scanned.
+    // Scanning a path that no longer exists also removes its stale index entry.
+    // ------------------------------------------------------------------
+    private fun expandForScan(file: File): List<String> {
+        val out = ArrayList<String>()
+        try {
+            if (file.isDirectory) {
+                val stack = ArrayDeque<File>()
+                stack.addLast(file)
+                while (stack.isNotEmpty() && out.size < MEDIA_SCAN_MAX_PATHS) {
+                    val dir = stack.removeLast()
+                    val kids = dir.listFiles() ?: continue
+                    for (k in kids) {
+                        if (out.size >= MEDIA_SCAN_MAX_PATHS) break
+                        if (isSymlink(k)) continue
+                        if (k.isDirectory) stack.addLast(k) else out.add(k.absolutePath)
+                    }
+                }
+            } else {
+                out.add(file.absolutePath)
+            }
+        } catch (_: Exception) {
+            // Best effort only: a scan problem must never fail a file operation.
+        }
+        return out
+    }
+
+    /** Tells the system media index about changed paths (best effort, never throws). */
+    fun notifyMediaChanged(paths: Collection<String>) {
+        val list = paths.asSequence()
+            .filter { !it.contains("/Android/data") && !it.contains("/Android/obb") && !it.contains(TRASH_DIR_NAME) }
+            .distinct()
+            .take(MEDIA_SCAN_MAX_PATHS)
+            .toList()
+        if (list.isEmpty()) return
+        runCatching { MediaScannerConnection.scanFile(context, list.toTypedArray(), null, null) }
     }
 
     suspend fun listFiles(
@@ -1005,6 +1035,11 @@ class FileRepository(
                 validatedSources.add(srcFile)
             }
 
+            // Remember old media paths of MOVE sources: after the move they must leave the media index.
+            val preScanSources: List<String> = if (actionMode == DropActionMode.MOVE) {
+                validatedSources.flatMap { expandForScan(it) }
+            } else emptyList()
+
             // Phase 2: Execute each validated item safely; failures never corrupt source or partial dest.
             val movedPairs = mutableListOf<Pair<String, String>>()
             val transferredMetas = mutableListOf<TransferredItemMeta>()
@@ -1179,6 +1214,13 @@ class FileRepository(
                 null
             }
 
+            notifyMediaChanged(
+                preScanSources + results
+                    .filter { it.status == ItemTransferStatus.DONE }
+                    .mapNotNull { it.destinationPath }
+                    .flatMap { expandForScan(File(it)) }
+            )
+
             val summary = formatTransferSummary(actionMode, results)
             if (record == null && results.isEmpty()) {
                 throw IllegalStateException("No items selected for transfer.")
@@ -1223,6 +1265,19 @@ class FileRepository(
     }
 
     suspend fun undoTransfer(record: TransferRecord): Result<String> = withContext(Dispatchers.IO) {
+        val before = record.movedPairs.flatMap { listOf(it.first) + expandForScan(File(it.second)) }
+        val actualRestoredPaths = mutableListOf<String>()
+        val result = undoTransferInternal(record, actualRestoredPaths)
+        val after = actualRestoredPaths.flatMap { expandForScan(File(it)) } +
+            record.movedPairs.flatMap { expandForScan(File(it.first)) }
+        notifyMediaChanged(before + after)
+        result
+    }
+
+    private suspend fun undoTransferInternal(
+        record: TransferRecord,
+        actualRestoredPaths: MutableList<String>
+    ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
             when (record.actionMode) {
                 DropActionMode.MOVE -> {
@@ -1253,6 +1308,7 @@ class FileRepository(
                             moveItemSafely(movedFile, restoreTarget)
                         }
                         if (movedBack.isSuccess) {
+                            actualRestoredPaths.add(restoreTarget.absolutePath)
                             restoredCount++
                         } else {
                             failures.add(movedFile.name)
@@ -1371,6 +1427,7 @@ class FileRepository(
                     partFile.delete()
                     throw t
                 }
+                notifyMediaChanged(listOf(target.absolutePath))
                 target.toFileItem()
             }
         }
@@ -1391,6 +1448,7 @@ class FileRepository(
                 if (src.name == validated) return@runCatching src.toFileItem()
 
                 val target = File(parent, validated)
+                val oldScanPaths = expandForScan(src)
                 val isCaseOnlyRename = src.name.equals(validated, ignoreCase = true)
 
                 if (isCaseOnlyRename) {
@@ -1412,6 +1470,7 @@ class FileRepository(
                         throw IllegalStateException("Failed to rename '${src.name}'.")
                     }
                 }
+                notifyMediaChanged(oldScanPaths + expandForScan(target))
                 target.toFileItem()
             }
         }
@@ -1517,6 +1576,7 @@ class FileRepository(
             runCatching {
                 migrateLegacyTrashIfNeeded()
                 var moved = 0
+                val scanList = mutableListOf<String>()
                 for (path in paths) {
                     if (ShizukuFs.isReady && ShizukuFs.isRestrictedPath(path)) {
                         if (moveToTrashViaShizuku(path)) moved++
@@ -1524,6 +1584,7 @@ class FileRepository(
                     }
                     val src = File(path)
                     if (!src.exists()) continue
+                    scanList.addAll(expandForScan(src))
                     val targetTrashRoot = trashRootForPath(src)
                     val id = UUID.randomUUID().toString()
                     val entryDir = File(targetTrashRoot, id).apply { mkdirs() }
@@ -1549,6 +1610,7 @@ class FileRepository(
                         }
                     }
                 }
+                notifyMediaChanged(scanList)
                 moved
             }
         }
@@ -1629,6 +1691,7 @@ class FileRepository(
             val dest = resolveRestoredFile(parent, original.name, isDir)
             moveItemSafely(item, dest)
             dir.deleteRecursively()
+            notifyMediaChanged(expandForScan(dest))
             dest.absolutePath
         }
     }
@@ -1712,18 +1775,22 @@ class FileRepository(
             runCatching {
                 var deletedCount = 0
                 val failedItems = mutableListOf<String>()
+                val scanList = mutableListOf<String>()
                 for (path in paths) {
                     val file = File(path)
                     if (!file.exists()) {
                         failedItems.add("${file.name} (not found)")
                         continue
                     }
+                    val before = expandForScan(file)
                     if (deleteRecursivelyChecked(file)) {
                         deletedCount++
+                        scanList.addAll(before)
                     } else {
                         failedItems.add(file.name)
                     }
                 }
+                notifyMediaChanged(scanList)
                 DeleteResult(deletedCount = deletedCount, failedItems = failedItems)
             }
         }
@@ -1743,35 +1810,58 @@ class FileRepository(
             val cleanName = "$stem.zip"
             validateFileName(cleanName)
 
+            val (estimatedBytes, _) = computePathsWorkEstimate(sourcePaths)
+            val availableSpace = getStorageSpace(destDir.absolutePath).first
+            if (availableSpace > 0L && estimatedBytes + ZIP_FREE_SPACE_MARGIN_BYTES > availableSpace) {
+                throw IllegalStateException("Not enough free space to create archive.")
+            }
+
             val zipFile = resolveDestinationFile(destDir, cleanName)
             val partZip = uniquePartFile(destDir, zipFile.name)
             val partCanonical = partZip.canonicalPath
             val finalCanonical = zipFile.canonicalPath
             val skippedItems = mutableListOf<String>()
+            val usedEntryNames = HashSet<String>()
+            var entriesWritten = 0
             val context = currentCoroutineContext()
             callbacks.onPartCreated?.invoke(partZip)
 
             try {
-                ZipOutputStream(BufferedOutputStream(FileOutputStream(partZip)), StandardCharsets.UTF_8).use { zos ->
-                    for (path in sourcePaths) {
-                        context.ensureActive()
-                        val srcFile = File(path)
-                        if (!srcFile.exists()) {
-                            skippedItems.add("${srcFile.name} (missing)")
-                            continue
+                FileOutputStream(partZip).use { fos ->
+                    val bos = BufferedOutputStream(fos)
+                    ZipOutputStream(bos, StandardCharsets.UTF_8).use { zos ->
+                        for (path in sourcePaths) {
+                            context.ensureActive()
+                            val srcFile = File(path)
+                            if (!srcFile.exists()) {
+                                skippedItems.add("${srcFile.name} (missing)")
+                                continue
+                            }
+                            val entryName = resolveUniqueZipEntryName(srcFile.name, srcFile.isDirectory, usedEntryNames)
+                            entriesWritten += addFileToZip(
+                                zos = zos,
+                                file = srcFile,
+                                entryPath = entryName,
+                                excludedCanonicals = setOf(partCanonical, finalCanonical),
+                                usedEntryNames = usedEntryNames,
+                                skippedItems = skippedItems,
+                                ensureActiveCheck = { context.ensureActive() },
+                                onProgress = callbacks.onProgress
+                            )
                         }
-                        addFileToZip(
-                            zos = zos,
-                            file = srcFile,
-                            entryPath = srcFile.name,
-                            excludedCanonicals = setOf(partCanonical, finalCanonical),
-                            skippedItems = skippedItems,
-                            ensureActiveCheck = { context.ensureActive() },
-                            onProgress = callbacks.onProgress
-                        )
+                        zos.finish()
+                        bos.flush()
+                        fos.fd.sync()
                     }
                 }
                 context.ensureActive()
+                check(entriesWritten > 0) {
+                    "No readable files were added to the archive."
+                }
+                // Verify the central directory is readable before committing the final .zip.
+                ZipFile(partZip).use { verifiedZip ->
+                    check(verifiedZip.size() > 0) { "Archive verification failed: ZIP is empty." }
+                }
                 check(!zipFile.exists()) { "Destination archive already exists." }
                 check(partZip.renameTo(zipFile)) { "Failed to finalize archive '${zipFile.name}'." }
                 callbacks.onPartFinalized?.invoke(partZip)
@@ -1788,51 +1878,84 @@ class FileRepository(
         }
     }
 
+    private fun resolveUniqueZipEntryName(
+        baseName: String,
+        isDirectory: Boolean,
+        usedEntryNames: MutableSet<String>
+    ): String {
+        val candidateKey = if (isDirectory) "$baseName/" else baseName
+        if (usedEntryNames.add(candidateKey)) return baseName
+
+        val dotIndex = if (isDirectory) -1 else baseName.lastIndexOf('.')
+        val stem = if (dotIndex > 0) baseName.substring(0, dotIndex) else baseName
+        val ext = if (dotIndex > 0) baseName.substring(dotIndex) else ""
+        var counter = 1
+        while (true) {
+            val next = "${stem}_$counter$ext"
+            val nextKey = if (isDirectory) "$next/" else next
+            if (usedEntryNames.add(nextKey)) return next
+            counter++
+        }
+    }
+
     private fun addFileToZip(
         zos: ZipOutputStream,
         file: File,
         entryPath: String,
         excludedCanonicals: Set<String>,
+        usedEntryNames: MutableSet<String>,
         skippedItems: MutableList<String>,
         ensureActiveCheck: () -> Unit,
         onProgress: ((currentFile: String, bytesDelta: Long, filesDelta: Int) -> Unit)?
-    ) {
+    ): Int {
         ensureActiveCheck()
         val canonical = runCatching { file.canonicalPath }.getOrNull()
         if (canonical != null && canonical in excludedCanonicals) {
-            return
+            return 0
         }
         if (isSymlink(file)) {
             skippedItems.add("$entryPath (symlink skipped)")
-            return
+            return 0
         }
         if (!file.canRead()) {
             skippedItems.add("$entryPath (unreadable)")
-            return
+            return 0
         }
 
         if (file.isDirectory) {
             val children = file.listFiles()
             if (children == null) {
                 skippedItems.add("$entryPath (unreadable folder)")
-                return
+                return 0
             }
             if (children.isEmpty()) {
-                val entry = ZipEntry("$entryPath/").apply { time = file.lastModified() }
+                val dirKey = "$entryPath/"
+                usedEntryNames.add(dirKey)
+                val entry = ZipEntry(dirKey).apply { time = file.lastModified() }
                 zos.putNextEntry(entry)
                 zos.closeEntry()
+                return 1
             } else {
+                var added = 0
                 children.forEach { child ->
-                    addFileToZip(
+                    val childPath = "$entryPath/${child.name}"
+                    val childKey = if (child.isDirectory) "$childPath/" else childPath
+                    if (!child.isDirectory && !usedEntryNames.add(childKey)) {
+                        skippedItems.add("$childPath (duplicate entry)")
+                        return@forEach
+                    }
+                    added += addFileToZip(
                         zos = zos,
                         file = child,
-                        entryPath = "$entryPath/${child.name}",
+                        entryPath = childPath,
                         excludedCanonicals = excludedCanonicals,
+                        usedEntryNames = usedEntryNames,
                         skippedItems = skippedItems,
                         ensureActiveCheck = ensureActiveCheck,
                         onProgress = onProgress
                     )
                 }
+                return added
             }
         } else {
             try {
@@ -1850,12 +1973,14 @@ class FileRepository(
                         }
                         zos.closeEntry()
                         onProgress?.invoke(file.name, 0L, 1)
+                        return 1
                     }
                 }
             } catch (ce: CancellationException) {
                 throw ce
             } catch (_: Exception) {
                 skippedItems.add("$entryPath (read error)")
+                return 0
             }
         }
     }
@@ -1992,6 +2117,7 @@ class FileRepository(
                 throw t
             }
 
+            notifyMediaChanged(expandForScan(extractRoot))
             Result.success(extractRoot.toFileItem())
         } catch (ce: CancellationException) {
             throw ce
@@ -2006,6 +2132,7 @@ class FileRepository(
                 val targetDir = File(targetDirPath)
                 require(targetDir.exists() && targetDir.isDirectory) { "Target folder does not exist." }
                 var importedCount = 0
+                val importedPaths = mutableListOf<String>()
                 val failedItems = mutableListOf<String>()
                 val resolver = context.contentResolver
 
@@ -2035,11 +2162,13 @@ class FileRepository(
                     }
                     singleOutcome.onSuccess {
                         importedCount++
+                        importedPaths.add(destFile.absolutePath)
                     }.onFailure { err ->
                         partFile.delete()
                         failedItems.add("$safeName (${err.message ?: "import error"})")
                     }
                 }
+                notifyMediaChanged(importedPaths)
                 ImportResult(importedCount = importedCount, failedItems = failedItems)
             }
         }
@@ -2147,9 +2276,10 @@ class FileRepository(
                     "txt", "md", "json", "csv", "kt", "java", "py", "xml",
                     "svg", "html", "css", "js", "sql", "yaml", "yml", "log", "ini"
                 )
-                val isText = ext in textExtensions && file.length() <= 256 * 1024
+                val canPreviewText = ext in textExtensions && file.length() <= MAX_PREVIEW_TEXT_BYTES
+                val canEditText = ext in textExtensions && file.length() <= MAX_EDITABLE_TEXT_BYTES
 
-                val textContent = if (isText) {
+                val textContent = if (canPreviewText) {
                     runCatching { file.readText() }.getOrNull()
                 } else null
 
@@ -2170,7 +2300,7 @@ class FileRepository(
                     sha256Checksum = sha256,
                     mimeType = resolveMimeType(ext),
                     readableTextContent = textContent,
-                    isEditableText = isText,
+                    isEditableText = canEditText && textContent != null,
                     archiveEntries = archiveEntries
                 )
             }
@@ -2199,6 +2329,7 @@ class FileRepository(
                 } finally {
                     if (tmp.exists()) tmp.delete()
                 }
+                notifyMediaChanged(listOf(file.absolutePath))
                 file.toFileItem()
             }
         }
@@ -2599,10 +2730,13 @@ class FileRepository(
         val normalizedRoots = rootPaths
             .mapNotNull { runCatching { File(it).canonicalPath }.getOrNull() }
             .distinct()
+            .sortedBy { it.length }
 
         val foundEntries = mutableListOf<RecentDownloadEntry>()
         val folderCounts = linkedMapOf<String, Int>()
         val newFilePaths = linkedSetOf<String>()
+        val visitedCanonicalDirs = HashSet<String>()
+        val seenCanonicalFiles = HashSet<String>()
         var dirsScanned = 0
         var filesVisited = 0
 
@@ -2620,7 +2754,6 @@ class FileRepository(
                 }
             }
 
-            val visitedCanonicalDirs = HashSet<String>()
             while (queue.isNotEmpty() && dirsScanned < 200 && filesVisited < 3000) {
                 val (dir, depth) = queue.removeFirst()
                 val dirCanonical = runCatching { dir.canonicalPath }.getOrNull() ?: continue
@@ -2646,6 +2779,8 @@ class FileRepository(
                         val modified = child.lastModified()
                         val path = child.absolutePath
                         if (modified >= effectiveCutoff && path !in dismissedPaths && modified <= nowMs + 60_000L) {
+                            val fileCanonical = runCatching { child.canonicalPath }.getOrDefault(path)
+                            if (!seenCanonicalFiles.add(fileCanonical)) continue
                             val parent = child.parentFile ?: continue
                             val category = categorizeFile(child)
                             val entry = RecentDownloadEntry(
@@ -2676,7 +2811,10 @@ class FileRepository(
         }
 
         RecentDownloadsSnapshot(
-            entries = foundEntries.sortedByDescending { it.lastModified }.take(25),
+            entries = foundEntries
+                .distinctBy { it.filePath }
+                .sortedByDescending { it.lastModified }
+                .take(25),
             folderNewCounts = folderCounts,
             newFilePaths = newFilePaths
         )

@@ -23,6 +23,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -35,7 +39,7 @@ import java.io.File
 import java.text.DateFormat
 import java.util.Date
 
-/** Recycle Bin: restore, delete forever, or empty everything. Items auto-expire after 30 days. */
+/** Recycle Bin: restore, delete forever, or empty everything (with confirmation). */
 @Composable
 fun RecycleBinDialog(
     entries: List<TrashEntry>,
@@ -45,6 +49,9 @@ fun RecycleBinDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    var pendingDeleteForever by remember { mutableStateOf<TrashEntry?>(null) }
+    var showEmptyBinConfirm by remember { mutableStateOf(false) }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -110,7 +117,7 @@ fun RecycleBinDialog(
                                         tint = MaterialTheme.colorScheme.primary
                                     )
                                 }
-                                IconButton(onClick = { onDeleteForever(entry.id) }) {
+                                IconButton(onClick = { pendingDeleteForever = entry }) {
                                     Icon(
                                         Icons.Default.DeleteForever,
                                         contentDescription = stringResource(R.string.cd_delete_forever, entry.name),
@@ -125,7 +132,7 @@ fun RecycleBinDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onEmptyBin, enabled = entries.isNotEmpty()) {
+            TextButton(onClick = { showEmptyBinConfirm = true }, enabled = entries.isNotEmpty()) {
                 Text(
                     stringResource(R.string.action_empty_bin),
                     color = if (entries.isNotEmpty()) MaterialTheme.colorScheme.error
@@ -135,4 +142,63 @@ fun RecycleBinDialog(
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_close)) } }
     )
+
+    pendingDeleteForever?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteForever = null },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            title = { Text(stringResource(R.string.confirm_delete_forever_title)) },
+            text = { Text(stringResource(R.string.confirm_delete_forever_body, target.name)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingDeleteForever = null
+                    onDeleteForever(target.id)
+                }) {
+                    Text(
+                        stringResource(R.string.action_delete_forever),
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteForever = null }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            }
+        )
+    }
+
+    if (showEmptyBinConfirm) {
+        val totalBinBytes = entries.sumOf { it.sizeBytes }
+        AlertDialog(
+            onDismissRequest = { showEmptyBinConfirm = false },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            title = { Text(stringResource(R.string.confirm_empty_bin_title)) },
+            text = {
+                Text(
+                    stringResource(
+                        R.string.confirm_empty_bin_body,
+                        entries.size,
+                        Formatter.formatShortFileSize(context, totalBinBytes)
+                    )
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showEmptyBinConfirm = false
+                    onEmptyBin()
+                }) {
+                    Text(
+                        stringResource(R.string.action_empty_bin),
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEmptyBinConfirm = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            }
+        )
+    }
 }

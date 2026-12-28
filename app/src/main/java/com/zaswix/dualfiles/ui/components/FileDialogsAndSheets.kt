@@ -258,7 +258,7 @@ fun FileInspectorModalSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var editedText by remember(details.item.path) {
-        mutableStateOf(details.readableTextContent?.take(64 * 1024) ?: "")
+        mutableStateOf(details.readableTextContent ?: "")
     }
     var isEditing by remember(details.item.path) { mutableStateOf(false) }
 
@@ -429,8 +429,8 @@ fun FileInspectorModalSheet(
                 }
             }
 
-            // Built-in Text / Code Viewer & Editor
-            if (details.isEditableText) {
+            // Built-in Text / Code Viewer & Editor (files > 64 KB are read-only to prevent truncation)
+            if (details.readableTextContent != null) {
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainerHighest,
                     shape = RoundedCornerShape(16.dp),
@@ -446,43 +446,57 @@ fun FileInspectorModalSheet(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = if (isEditing) "Editing File Content" else "Built-in File Preview",
+                                text = when {
+                                    isEditing -> "Editing File Content"
+                                    details.isEditableText -> "Built-in File Preview"
+                                    else -> "Read-Only Preview"
+                                },
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.SemiBold
                             )
-                            if (!isEditing) {
-                                FilledTonalButton(
-                                    onClick = { isEditing = true },
-                                    modifier = Modifier.testTag("edit_file_content_button")
-                                ) {
-                                    Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Edit File")
-                                }
-                            } else {
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    TextButton(onClick = {
-                                        editedText = details.readableTextContent ?: ""
-                                        isEditing = false
-                                    }) {
-                                        Text("Cancel")
-                                    }
-                                    Button(
-                                        onClick = {
-                                            onSaveTextContent(details.item.path, editedText)
-                                            isEditing = false
-                                        },
-                                        modifier = Modifier.testTag("save_file_content_button")
+                            if (details.isEditableText) {
+                                if (!isEditing) {
+                                    FilledTonalButton(
+                                        onClick = { isEditing = true },
+                                        modifier = Modifier.testTag("edit_file_content_button")
                                     ) {
-                                        Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Save")
+                                        Text("Edit File")
+                                    }
+                                } else {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        TextButton(onClick = {
+                                            editedText = details.readableTextContent ?: ""
+                                            isEditing = false
+                                        }) {
+                                            Text("Cancel")
+                                        }
+                                        Button(
+                                            onClick = {
+                                                onSaveTextContent(details.item.path, editedText)
+                                                isEditing = false
+                                            },
+                                            modifier = Modifier.testTag("save_file_content_button")
+                                        ) {
+                                            Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Save")
+                                        }
                                     }
                                 }
                             }
                         }
 
-                        if (isEditing) {
+                        if (!details.isEditableText) {
+                            Text(
+                                text = stringResource(R.string.readonly_large_text_notice),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.tertiary
+                            )
+                        }
+
+                        if (isEditing && details.isEditableText) {
                             OutlinedTextField(
                                 value = editedText,
                                 onValueChange = { editedText = it },
@@ -1518,11 +1532,12 @@ fun RecentDownloadsModalSheet(
                     modifier = Modifier.padding(vertical = 12.dp)
                 )
             } else {
+                val uniqueEntries = remember(entries) { entries.distinctBy { it.filePath } }
                 LazyColumn(
                     modifier = Modifier.heightIn(max = 380.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(entries, key = { it.filePath }) { entry ->
+                    items(uniqueEntries, key = { it.filePath }) { entry ->
                         Surface(
                             color = pillColors.pill,
                             shape = RoundedCornerShape(14.dp),

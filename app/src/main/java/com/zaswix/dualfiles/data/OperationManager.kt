@@ -352,8 +352,20 @@ class OperationManager(
                         val skipped = if (res.skippedItems.isNotEmpty()) {
                             " (${res.skippedItems.size} skipped)"
                         } else ""
+                        val skippedDetails = res.skippedItems.map { raw ->
+                            val itemName = raw.substringBefore(" (").ifBlank { raw }
+                            val reason = raw.substringAfter(" (", "").removeSuffix(")").ifBlank { "Skipped" }
+                            com.zaswix.dualfiles.model.ItemTransferResult(
+                                sourcePath = "",
+                                destinationPath = null,
+                                itemName = itemName,
+                                status = com.zaswix.dualfiles.model.ItemTransferStatus.SKIPPED,
+                                reason = reason
+                            )
+                        }
                         OperationSummaryResult(
-                            message = "Created archive '${res.archive.name}' (${res.archive.formattedSize()})$skipped"
+                            message = "Created archive '${res.archive.name}' (${res.archive.formattedSize()})$skipped",
+                            details = skippedDetails
                         )
                     },
                     onFailure = { err ->

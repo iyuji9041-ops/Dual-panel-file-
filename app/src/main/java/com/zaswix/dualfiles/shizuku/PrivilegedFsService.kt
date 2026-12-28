@@ -74,6 +74,7 @@ class PrivilegedFsService() : IPrivilegedFs.Stub() {
     }
 
     override fun move(src: String?, dst: String?): Int {
+        if (!src.isNullOrBlank() && isSymlink(File(src))) return CODE_NOT_ALLOWED
         val s = canonical(src) ?: return CODE_NOT_ALLOWED
         val d = canonical(dst) ?: return CODE_NOT_ALLOWED
         if (!isDestructiveAllowed(s)) return CODE_NOT_ALLOWED
@@ -92,6 +93,7 @@ class PrivilegedFsService() : IPrivilegedFs.Stub() {
     }
 
     override fun delete(path: String?): Int {
+        if (!path.isNullOrBlank() && isSymlink(File(path))) return CODE_NOT_ALLOWED
         val f = canonical(path) ?: return CODE_NOT_ALLOWED
         if (!isDestructiveAllowed(f)) return CODE_NOT_ALLOWED
         if (!f.exists()) return CODE_NOT_FOUND
@@ -106,14 +108,23 @@ class PrivilegedFsService() : IPrivilegedFs.Stub() {
     }
 
     override fun rename(path: String?, newName: String?): Int {
+        if (!path.isNullOrBlank() && isSymlink(File(path))) return CODE_NOT_ALLOWED
         val f = canonical(path) ?: return CODE_NOT_ALLOWED
         if (!isDestructiveAllowed(f)) return CODE_NOT_ALLOWED
         val name = newName?.trim().orEmpty()
-        if (name.isEmpty() || name == "." || name == ".." || name.contains('/') || name.contains('\u0000')) {
+        if (name.isEmpty() ||
+            name == "." ||
+            name == ".." ||
+            name.endsWith('.') ||
+            name.endsWith(' ') ||
+            name.any { it.code < 0x20 || it in ILLEGAL_NAME_CHARS } ||
+            name.toByteArray(Charsets.UTF_8).size > 255
+        ) {
             return CODE_NOT_ALLOWED
         }
         if (!f.exists()) return CODE_NOT_FOUND
-        val target = File(f.parentFile ?: return CODE_NOT_ALLOWED, name)
+        val parent = f.parentFile ?: return CODE_NOT_ALLOWED
+        val target = File(parent, name)
         if (target.exists()) return CODE_EXISTS
         return if (f.renameTo(target)) CODE_OK else CODE_IO
     }
@@ -280,6 +291,7 @@ class PrivilegedFsService() : IPrivilegedFs.Stub() {
         const val CODE_IO = 4
         const val CODE_VERIFY = 5
         const val CODE_PARTIAL_SOURCE = 6
+        val ILLEGAL_NAME_CHARS = setOf('/', '\\', ':', '*', '?', '"', '<', '>', '|')
 
         /** /storage/emulated/0/Android/data/<pkg>/<entry...> or /storage/ABCD-1234/Android/obb/<pkg>/<entry...> */
         val PACKAGE_DIR_REGEX = Regex("^/storage/[^/]+/(?:\\d+/)?Android/(?:data|obb)/[^/]+/.+$")

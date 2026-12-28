@@ -1,8 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
-<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item
-        android:width="66dp"
-        android:height="66dp"
-        android:drawable="@drawable/img_launcher_icon_1794969177548"
-        android:gravity="center" />
-</layer-list>
+<!-- Two side-by-side panes (the dual-pane idea). Pure vector: transparent, themed-icon friendly. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#E8EAF6"
+        android:pathData="M31,32h16a4,4 0 0 1 4,4v36a4,4 0 0 1 -4,4h-16a4,4 0 0 1 -4,-4v-36a4,4 0 0 1 4,-4z" />
+    <path
+        android:fillColor="#8FA8FF"
+        android:pathData="M61,32h16a4,4 0 0 1 4,4v36a4,4 0 0 1 -4,4h-16a4,4 0 0 1 -4,-4v-36a4,4 0 0 1 4,-4z" />
+</vector>

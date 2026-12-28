@@ -154,7 +154,6 @@ class DualFileViewModel(application: Application) : AndroidViewModel(application
                         if (restored) ". Your original files were restored." else ""
                 )
             }
-            repository.purgeOldTrash(30)
         }
     }
 
@@ -479,7 +478,61 @@ class DualFileViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             val roots = withContext(Dispatchers.IO) { repository.getStorageRoots() }
             _uiState.update { it.copy(storageRoots = roots) }
+            // Access was just granted: move panes out of the private app folder onto real storage.
+            if (roots.any { it.id == "device_internal" }) {
+                val (defaultLeft, defaultRight) = defaultPaneTargets(roots)
+                val state = _uiState.value
+                var moved = false
+                if (repository.isAppSandboxPath(state.leftPane.rootPath)) { applyPaneTarget(PaneId.LEFT, defaultLeft); moved = true }
+                if (repository.isAppSandboxPath(state.rightPane.rootPath)) { applyPaneTarget(PaneId.RIGHT, defaultRight); moved = true }
+                if (moved) persistPreferences()
+            }
             refreshBothPanes()
+        }
+    }
+
+    private data class PaneTarget(val path: String, val rootPath: String, val title: String)
+
+    /** Left = Internal Storage; right = SD card if present, otherwise Internal Storage opened at Download. */
+    private fun defaultPaneTargets(roots: List<StorageRoot>): Pair<PaneTarget, PaneTarget> {
+        val internal = roots.firstOrNull { it.id == "device_internal" }
+        val removable = roots.firstOrNull { it.id.startsWith("volume_") }
+        val first = internal ?: roots.first()
+        val left = PaneTarget(first.rootPath, first.rootPath, first.title)
+        val right = when {
+            removable != null -> PaneTarget(removable.rootPath, removable.rootPath, removable.title)
+            internal != null -> {
+                val downloads = File(internal.rootPath, "Download")
+                PaneTarget(
+                    if (downloads.isDirectory) downloads.absolutePath else internal.rootPath,
+                    internal.rootPath,
+                    internal.title
+                )
+            }
+            else -> left
+        }
+        return left to right
+    }
+
+    /** Saved pane position wins, unless it is gone or is the old private sandbox while real storage exists. */
+    private fun resolvePaneTarget(saved: PersistedPanePrefs, default: PaneTarget, hasRealStorage: Boolean): PaneTarget {
+        val path = saved.currentPath?.takeIf { File(it).isDirectory } ?: return default
+        val root = saved.rootPath?.takeIf { File(it).isDirectory } ?: return default
+        if (hasRealStorage && repository.isAppSandboxPath(root)) return default
+        val title = saved.rootTitle?.takeIf { it.isNotBlank() } ?: default.title
+        return PaneTarget(path, root, title)
+    }
+
+    private fun applyPaneTarget(paneId: PaneId, target: PaneTarget) {
+        updatePaneState(paneId) { pane ->
+            pane.copy(
+                currentPath = target.path,
+                rootPath = target.rootPath,
+                rootTitle = target.title,
+                selectedPaths = emptySet(),
+                searchQuery = "",
+                safTreeUri = null
+            )
         }
     }
 
@@ -487,28 +540,16 @@ class DualFileViewModel(application: Application) : AndroidViewModel(application
         val (roots, saved) = withContext(Dispatchers.IO) {
             repository.getStorageRoots() to prefsStore.load()
         }
-        val driveA = roots.firstOrNull { it.id == "storage_a" } ?: roots.first()
-        val driveB = roots.firstOrNull { it.id == "storage_b" } ?: roots.last()
-
-        val leftPath = saved.leftPane.currentPath?.takeIf { File(it).let { f -> f.exists() && f.isDirectory } }
-            ?: driveA.rootPath
-        val leftRoot = saved.leftPane.rootPath?.takeIf { File(it).let { f -> f.exists() && f.isDirectory } }
-            ?: driveA.rootPath
-        val leftTitle = if (leftRoot == saved.leftPane.rootPath && !saved.leftPane.rootTitle.isNullOrBlank()) {
-            saved.leftPane.rootTitle
-        } else {
-            driveA.title
-        }
-
-        val rightPath = saved.rightPane.currentPath?.takeIf { File(it).let { f -> f.exists() && f.isDirectory } }
-            ?: driveB.rootPath
-        val rightRoot = saved.rightPane.rootPath?.takeIf { File(it).let { f -> f.exists() && f.isDirectory } }
-            ?: driveB.rootPath
-        val rightTitle = if (rightRoot == saved.rightPane.rootPath && !saved.rightPane.rootTitle.isNullOrBlank()) {
-            saved.rightPane.rootTitle
-        } else {
-            driveB.title
-        }
+        val (defaultLeft, defaultRight) = defaultPaneTargets(roots)
+        val hasRealStorage = roots.any { it.id == "device_internal" }
+        val leftTarget = resolvePaneTarget(saved.leftPane, defaultLeft, hasRealStorage)
+        val rightTarget = resolvePaneTarget(saved.rightPane, defaultRight, hasRealStorage)
+        val leftPath = leftTarget.path
+        val leftRoot = leftTarget.rootPath
+        val leftTitle = leftTarget.title
+        val rightPath = rightTarget.path
+        val rightRoot = rightTarget.rootPath
+        val rightTitle = rightTarget.title
 
         val (freeA, totalA) = withContext(Dispatchers.IO) { repository.getStorageSpace(leftPath) }
         val (freeB, totalB) = withContext(Dispatchers.IO) { repository.getStorageSpace(rightPath) }

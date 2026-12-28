@@ -1,4 +1,4 @@
-# Release Checklist — DualFiles Material v1.0.0
+# Release Checklist — DualFiles Material v1.4.0
 
 ## 1. Keystore & Signing Preparation
 - [ ] Generate a dedicated release upload keystore (`my-upload-key.jks`) with a 2048-bit RSA key (`validity 10000`) and store a redundant offline backup of the `.jks` file and passwords in a password manager (never commit to Git).
