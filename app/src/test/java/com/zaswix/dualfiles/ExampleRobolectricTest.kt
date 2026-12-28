@@ -32,7 +32,7 @@ class ExampleRobolectricTest {
             searchQuery = "",
             showHidden = false
         )
-        assertTrue(driveAFiles.isNotEmpty())
+        assertTrue(driveAFiles.isEmpty())
 
         // Create a file in Drive A and move it to Drive B (simulating drag & drop move)
         val created = repo.createFile(
@@ -41,6 +41,13 @@ class ExampleRobolectricTest {
             content = "Drag and drop test payload"
         ).getOrThrow()
         assertTrue(File(created.path).exists())
+        val afterCreate = repo.listFiles(
+            dirPath = repo.driveADir.absolutePath,
+            sortOption = SortOption.NAME_ASC,
+            searchQuery = "",
+            showHidden = false
+        )
+        assertTrue(afterCreate.any { it.name == "drag_test.txt" })
 
         val batchResult = repo.transferItems(
             sourcePaths = listOf(created.path),
