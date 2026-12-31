@@ -534,6 +534,7 @@ class OperationManager(
     }
 
     private fun canonicalOf(path: String): String {
-        return runCatching { File(path).canonicalPath }.getOrDefault(path)
+        val normalized = FileRepository.normalizeStoragePath(path)
+        return runCatching { File(normalized).canonicalPath }.getOrDefault(normalized)
     }
 }

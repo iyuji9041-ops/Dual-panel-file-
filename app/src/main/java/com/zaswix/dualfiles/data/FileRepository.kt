@@ -153,6 +153,23 @@ class FileRepository(
             return raw
         }
 
+        /** Normalizes common Android storage aliases (/sdcard, /data/media/0) and strips trailing slashes. */
+        fun normalizeStoragePath(raw: String): String {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) return trimmed
+            var p = when {
+                trimmed == "/sdcard" -> "/storage/emulated/0"
+                trimmed.startsWith("/sdcard/") -> "/storage/emulated/0/" + trimmed.removePrefix("/sdcard/")
+                trimmed.startsWith("/data/media/0/") -> "/storage/emulated/0/" + trimmed.removePrefix("/data/media/0/")
+                trimmed.startsWith("/data/media/") -> "/storage/emulated/" + trimmed.removePrefix("/data/media/")
+                else -> trimmed
+            }
+            while (p.length > 1 && p.endsWith('/')) {
+                p = p.dropLast(1)
+            }
+            return p
+        }
+
         fun resolveRestoredFile(parent: File, originalName: String, isDirectory: Boolean): File {
             var candidate = File(parent, originalName)
             if (!candidate.exists()) return candidate
@@ -1020,6 +1037,18 @@ class FileRepository(
                     )
                     continue
                 }
+                if (actionMode == DropActionMode.MOVE && isProtectedOrTrashPath(srcFile)) {
+                    results.add(
+                        ItemTransferResult(
+                            sourcePath = srcFile.absolutePath,
+                            destinationPath = null,
+                            itemName = srcFile.name.ifBlank { srcPath },
+                            status = ItemTransferStatus.SKIPPED,
+                            reason = "Protected folder or Recycle Bin cannot be moved"
+                        )
+                    )
+                    continue
+                }
                 if (actionMode == DropActionMode.MOVE && srcFile.parentFile?.canonicalPath == targetCanonical) {
                     results.add(
                         ItemTransferResult(
@@ -1480,8 +1509,47 @@ class FileRepository(
     // Layout: <volume>/.dualfiles_trash/<uuid>/<item>  +  <uuid>/.meta
     // .meta: line 1 = original absolute path, line 2 = deletedAt epoch ms, line 3 = FILE | DIR
     // ------------------------------------------------------------------
+    private fun ensureNoMediaMarker(trashDir: File): File {
+        if (!trashDir.exists()) trashDir.mkdirs()
+        runCatching {
+            val noMedia = File(trashDir, ".nomedia")
+            if (!noMedia.exists()) noMedia.createNewFile()
+        }
+        return trashDir
+    }
+
+    private fun isProtectedOrTrashPath(file: File): Boolean {
+        val rawNorm = normalizeStoragePath(file.absolutePath)
+        if (rawNorm == "/" || rawNorm == "/storage" || rawNorm == "/storage/emulated") return true
+        val canonical = runCatching { normalizeStoragePath(file.canonicalPath) }.getOrDefault(rawNorm)
+        if (canonical == "/" || canonical == "/storage" || canonical == "/storage/emulated") return true
+
+        // Never delete/trash a storage volume root or an app-private root directory.
+        val protectedRoots = buildSet {
+            knownVolumeRoots().forEach { root ->
+                add(runCatching { normalizeStoragePath(root.canonicalPath) }.getOrDefault(normalizeStoragePath(root.absolutePath)))
+            }
+            add(runCatching { normalizeStoragePath(context.filesDir.canonicalPath) }.getOrDefault(normalizeStoragePath(context.filesDir.absolutePath)))
+            context.getExternalFilesDir(null)?.let {
+                add(runCatching { normalizeStoragePath(it.canonicalPath) }.getOrDefault(normalizeStoragePath(it.absolutePath)))
+            }
+        }
+        if (canonical in protectedRoots) return true
+
+        // Never move/delete the Recycle Bin itself, anything inside it, or any ancestor containing it.
+        if (canonical.split('/').any { it == TRASH_DIR_NAME }) return true
+        val trashRoots = allTrashRoots().map { root ->
+            runCatching { normalizeStoragePath(root.canonicalPath) }.getOrDefault(normalizeStoragePath(root.absolutePath))
+        }
+        return trashRoots.any { trashCan ->
+            canonical == trashCan ||
+                isSameOrUnder(canonical, trashCan) ||
+                isSameOrUnder(trashCan, canonical)
+        }
+    }
+
     private fun defaultTrashRoot(): File =
-        File(context.getExternalFilesDir(null) ?: context.filesDir, TRASH_DIR_NAME).apply { mkdirs() }
+        ensureNoMediaMarker(File(context.getExternalFilesDir(null) ?: context.filesDir, TRASH_DIR_NAME))
 
     private fun legacyTrashRoots(): List<File> {
         val candidates = mutableListOf<File>()
@@ -1516,7 +1584,7 @@ class FileRepository(
             ?.first
 
         if (matchedRoot != null) {
-            return File(matchedRoot, TRASH_DIR_NAME).apply { mkdirs() }
+            return ensureNoMediaMarker(File(matchedRoot, TRASH_DIR_NAME))
         }
         return defaultTrashRoot()
     }
@@ -1535,7 +1603,11 @@ class FileRepository(
         val typeLabel = if (isDirectory) "DIR" else "FILE"
         val tmpMeta = File(entryDir, "$META_FILE_NAME.tmp")
         val finalMeta = File(entryDir, META_FILE_NAME)
-        tmpMeta.writeText("$originalPath\n$deletedAt\n$typeLabel", StandardCharsets.UTF_8)
+        val payload = "$originalPath\n$deletedAt\n$typeLabel".toByteArray(StandardCharsets.UTF_8)
+        FileOutputStream(tmpMeta).use { fos ->
+            fos.write(payload)
+            fos.fd.sync()
+        }
         check(tmpMeta.renameTo(finalMeta)) { "Failed to commit trash metadata." }
     }
 
@@ -1584,6 +1656,9 @@ class FileRepository(
                     }
                     val src = File(path)
                     if (!src.exists()) continue
+                    if (isProtectedOrTrashPath(src)) {
+                        throw SecurityException("Cannot delete protected folder or Recycle Bin: ${src.name}")
+                    }
                     scanList.addAll(expandForScan(src))
                     val targetTrashRoot = trashRootForPath(src)
                     val id = UUID.randomUUID().toString()
@@ -1780,6 +1855,10 @@ class FileRepository(
                     val file = File(path)
                     if (!file.exists()) {
                         failedItems.add("${file.name} (not found)")
+                        continue
+                    }
+                    if (isProtectedOrTrashPath(file)) {
+                        failedItems.add("${file.name.ifBlank { path }} (protected)")
                         continue
                     }
                     val before = expandForScan(file)

@@ -78,10 +78,10 @@ data class DualFileUiState(
     val activeConflict: ConflictPrompt? = null,
     val lastOperationDetails: List<ItemTransferResult> = emptyList(),
     val isOperationDetailsVisible: Boolean = false,
-    val paletteStyle: MaterialPaletteStyle = MaterialPaletteStyle.TONAL_SLATE_DARK,
-    val lastDarkPaletteStyle: MaterialPaletteStyle = MaterialPaletteStyle.TONAL_SLATE_DARK,
+    val paletteStyle: MaterialPaletteStyle = MaterialPaletteStyle.MP_OLED_DARK,
+    val lastDarkPaletteStyle: MaterialPaletteStyle = MaterialPaletteStyle.MP_OLED_DARK,
     val darkThemeOverride: Boolean? = true,
-    val dockBehaviorMode: DockBehaviorMode = DockBehaviorMode.FLOAT,
+    val dockBehaviorMode: DockBehaviorMode = DockBehaviorMode.DOCKED,
     val recentDownloads: List<RecentDownloadEntry> = emptyList(),
     val recentFolderNewCounts: Map<String, Int> = emptyMap(),
     val recentFilePaths: Set<String> = emptySet(),
@@ -1041,8 +1041,12 @@ class DualFileViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    /** Delete = move to Recycle Bin (restorable for 30 days). */
+    /** Delete = move to Recycle Bin (stays until user restores or permanently deletes). */
     fun deleteItemsInPane(paneId: PaneId, paths: Collection<String>) {
+        if (OperationManager.pathsOverlap(paths.toSet(), _uiState.value.busyPaths)) {
+            postMessage("Wait for the running operation on these items to finish.")
+            return
+        }
         viewModelScope.launch {
             repository.moveToTrash(paths).onSuccess { count ->
                 clearSelection(paneId)
@@ -1270,7 +1274,7 @@ class DualFileViewModel(application: Application) : AndroidViewModel(application
         _uiState.update { state ->
             val currentlyLight = state.paletteStyle.isLight
             val nextStyle = if (currentlyLight) {
-                state.lastDarkPaletteStyle.let { if (it.isLight) MaterialPaletteStyle.TONAL_SLATE_DARK else it }
+                state.lastDarkPaletteStyle.let { if (it.isLight) MaterialPaletteStyle.MP_OLED_DARK else it }
             } else {
                 MaterialPaletteStyle.DAYLIGHT_NEUMORPH
             }

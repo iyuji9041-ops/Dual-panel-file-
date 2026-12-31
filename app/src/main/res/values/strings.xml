@@ -140,7 +140,9 @@
     <string name="badge_active_pane">Active</string>
     <string name="cd_filter_categories">Toggle category filters</string>
     <string name="cd_new_downloads">New downloads available</string>
-    <string name="action_themes_menu">Themes (6 styles)…</string>
+    <string name="action_themes_menu">Themes (7 styles)…</string>
+    <string name="action_resize_panes">Resize panes</string>
+    <string name="action_done_resizing">Done</string>
     <string name="themes_picker_title">Choose Theme</string>
     <string name="action_dock_mode_menu">Bottom dock mode…</string>
     <string name="dock_mode_title">Floating Bottom Dock</string>

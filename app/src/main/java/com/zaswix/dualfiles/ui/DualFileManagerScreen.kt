@@ -241,8 +241,15 @@ fun DualFileManagerScreen(
     var showDockModeDialog by remember { mutableStateOf(false) }
     var showRecentDownloadsSheet by remember { mutableStateOf(false) }
     var dockCollapsed by remember { mutableStateOf(false) }
+    var isResizeMode by remember { mutableStateOf(false) }
     val pillColors = LocalPillUiColors.current
     val isFloatingOverlay = uiState.dockBehaviorMode != DockBehaviorMode.DOCKED
+
+    LaunchedEffect(uiState.splitOrientation) {
+        if (uiState.splitOrientation == SplitOrientation.VERTICAL) {
+            isResizeMode = false
+        }
+    }
 
     // Expand auto-hidden dock whenever user leaves autohide mode or selects items.
     LaunchedEffect(uiState.dockBehaviorMode, activePaneState.selectedPaths.isNotEmpty()) {
@@ -337,6 +344,7 @@ fun DualFileManagerScreen(
                     itemCount = activePaneState.items.size,
                     recentDownloadCount = uiState.recentDownloads.size,
                     splitOrientation = uiState.splitOrientation,
+                    isResizeMode = isResizeMode,
                     transferCount = uiState.transferHistory.size,
                     isDarkTheme = isDarkTheme,
                     onOpenRecentDownloads = { showRecentDownloadsSheet = true },
@@ -347,6 +355,7 @@ fun DualFileManagerScreen(
                         )
                     },
                     onToggleSplitOrientation = viewModel::toggleSplitOrientation,
+                    onToggleResizeMode = { isResizeMode = !isResizeMode },
                     onOpenThemePicker = { showThemePicker = true },
                     onOpenDockModeDialog = { showDockModeDialog = true },
                     onOpenTransferLog = { viewModel.setTransferLogVisible(true) },
@@ -412,7 +421,7 @@ fun DualFileManagerScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                        .padding(horizontal = 0.dp, vertical = 0.dp)
                 ) {
                     if (uiState.splitOrientation == SplitOrientation.VERTICAL) {
                         Column(modifier = Modifier.fillMaxSize()) {
@@ -655,8 +664,9 @@ fun DualFileManagerScreen(
                                     .weight(splitFraction)
                             )
 
-                            // Thin divider (MP style). Drag to resize, double-tap-free: tap to reset 50/50.
+                            // 1dp hairline divider (MP style). Expand to draggable grip via menu "Resize panes".
                             PaneSplitDividerVertical(
+                                isResizeMode = isResizeMode,
                                 onResetSplitRatio = { splitFraction = 0.5f },
                                 onDragSplitDelta = { deltaX ->
                                     splitFraction = (splitFraction + (deltaX / totalWidthPx))
@@ -736,6 +746,53 @@ fun DualFileManagerScreen(
                                     .fillMaxHeight()
                                     .weight(1f - splitFraction)
                             )
+                        }
+                    }
+                }
+
+                if (isResizeMode && uiState.splitOrientation == SplitOrientation.HORIZONTAL) {
+                    Surface(
+                        color = pillColors.menu,
+                        shape = CircleShape,
+                        shadowElevation = 6.dp,
+                        border = BorderStroke(1.dp, pillColors.borderStrong),
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = if (isFloatingOverlay) 74.dp else 10.dp)
+                            .testTag("resize_mode_bar")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            TextButton(
+                                onClick = { splitFraction = 0.5f },
+                                modifier = Modifier.defaultMinSize(minHeight = 32.dp)
+                            ) {
+                                Text(
+                                    text = "50/50",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Surface(
+                                color = pillColors.accent,
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable { isResizeMode = false }
+                                    .testTag("resize_mode_done_button")
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.action_done_resizing),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = pillColors.onAccent,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -1059,11 +1116,13 @@ private fun DualFilesTopControlBar(
     itemCount: Int,
     recentDownloadCount: Int,
     splitOrientation: SplitOrientation,
+    isResizeMode: Boolean,
     transferCount: Int,
     isDarkTheme: Boolean,
     onOpenRecentDownloads: () -> Unit,
     onQuickAddMedia: () -> Unit,
     onToggleSplitOrientation: () -> Unit,
+    onToggleResizeMode: () -> Unit,
     onOpenThemePicker: () -> Unit,
     onOpenDockModeDialog: () -> Unit,
     onOpenTransferLog: () -> Unit,
@@ -1075,7 +1134,7 @@ private fun DualFilesTopControlBar(
     val pillColors = LocalPillUiColors.current
 
     Surface(
-        color = Color.Transparent,
+        color = pillColors.dockSurface,
         modifier = Modifier
             .fillMaxWidth()
             .windowInsetsPadding(
@@ -1084,213 +1143,225 @@ private fun DualFilesTopControlBar(
                     .only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
             )
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .defaultMinSize(minHeight = 46.dp)
-                .padding(start = 14.dp, end = 6.dp, top = 2.dp, bottom = 2.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = folderName,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    Surface(
-                        color = if (hasSelectionBadge) pillColors.accent.copy(alpha = 0.16f) else pillColors.pill,
-                        shape = CircleShape,
-                        border = BorderStroke(
-                            1.dp,
-                            if (hasSelectionBadge) pillColors.accent else pillColors.borderSubtle
-                        )
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 42.dp)
+                    .padding(start = 10.dp, end = 4.dp, top = 1.dp, bottom = 1.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
-                            text = activeDriveBadge,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (hasSelectionBadge) pillColors.accent
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            text = folderName,
+                            fontSize = 15.sp,
+                            lineHeight = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
-                            softWrap = false,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
+                        if (hasSelectionBadge) {
+                            Surface(
+                                color = pillColors.accent.copy(alpha = 0.16f),
+                                shape = CircleShape,
+                                border = BorderStroke(1.dp, pillColors.accent)
+                            ) {
+                                Text(
+                                    text = activeDriveBadge,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = pillColors.accent,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                )
+                            }
+                        } else {
+                            Text(
+                                text = activeDriveBadge,
+                                fontSize = 11.sp,
+                                color = pillColors.textMuted,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                    Text(
+                        text = stringResource(R.string.items_count, itemCount),
+                        fontSize = 10.sp,
+                        lineHeight = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
+                }
+
+                if (recentDownloadCount > 0) {
+                    Surface(
+                        color = pillColors.amberBg,
+                        contentColor = pillColors.amberFg,
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, pillColors.amberFg.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .padding(end = 2.dp)
+                            .clip(CircleShape)
+                            .clickable { onOpenRecentDownloads() }
+                            .testTag("recent_downloads_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.NewReleases,
+                                contentDescription = stringResource(R.string.cd_new_downloads),
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.badge_new_count, recentDownloadCount),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
                     }
                 }
-                Text(
-                    text = stringResource(R.string.items_count, itemCount),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1
-                )
-            }
 
-            if (recentDownloadCount > 0) {
-                Surface(
-                    color = pillColors.amberBg,
-                    contentColor = pillColors.amberFg,
-                    shape = CircleShape,
-                    border = BorderStroke(1.dp, pillColors.amberFg.copy(alpha = 0.45f)),
+                // Transfer history keeps its badge because it is the "undo" entry point.
+                IconButton(
+                    onClick = onOpenTransferLog,
                     modifier = Modifier
-                        .padding(end = 4.dp)
-                        .clip(CircleShape)
-                        .clickable { onOpenRecentDownloads() }
-                        .testTag("recent_downloads_button")
+                        .size(36.dp)
+                        .testTag("transfer_history_button")
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    BadgedBox(
+                        badge = {
+                            if (transferCount > 0) {
+                                Badge(
+                                    containerColor = pillColors.accent,
+                                    contentColor = pillColors.onAccent
+                                ) { Text(transferCount.toString()) }
+                            }
+                        }
                     ) {
                         Icon(
-                            imageVector = Icons.Default.NewReleases,
-                            contentDescription = stringResource(R.string.cd_new_downloads),
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Text(
-                            text = stringResource(R.string.badge_new_count, recentDownloadCount),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            softWrap = false
+                            imageVector = Icons.Default.History,
+                            contentDescription = stringResource(R.string.cd_transfer_history),
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }
-            }
 
-            // Transfer history keeps its badge because it is the "undo" entry point.
-            IconButton(
-                onClick = onOpenTransferLog,
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .testTag("transfer_history_button")
-            ) {
-                BadgedBox(
-                    badge = {
-                        if (transferCount > 0) {
-                            Badge(
-                                containerColor = pillColors.accent,
-                                contentColor = pillColors.onAccent
-                            ) { Text(transferCount.toString()) }
-                        }
-                    }
-                ) {
-                    Surface(
-                        color = pillColors.pill,
-                        shape = CircleShape,
-                        border = BorderStroke(1.dp, pillColors.borderSubtle),
-                        modifier = Modifier.size(36.dp)
+                Box {
+                    IconButton(
+                        onClick = { menuOpen = true },
+                        modifier = Modifier
+                            .size(36.dp)
+                            .testTag("top_overflow_button")
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Default.History,
-                                contentDescription = stringResource(R.string.cd_transfer_history),
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(18.dp)
+                        Icon(
+                            imageVector = Icons.Default.MoreVert,
+                            contentDescription = stringResource(R.string.cd_more_options),
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = menuOpen,
+                        onDismissRequest = { menuOpen = false },
+                        shape = RoundedCornerShape(16.dp),
+                        containerColor = pillColors.menu,
+                        border = BorderStroke(1.dp, pillColors.borderStrong)
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.action_add_photos_videos)) },
+                            leadingIcon = { Icon(Icons.Default.PhotoLibrary, contentDescription = null) },
+                            onClick = { menuOpen = false; onQuickAddMedia() },
+                            modifier = Modifier.testTag("quick_add_media_button")
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    if (splitOrientation == SplitOrientation.HORIZONTAL) stringResource(R.string.action_top_bottom_panes)
+                                    else stringResource(R.string.action_side_by_side_panes)
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    if (splitOrientation == SplitOrientation.HORIZONTAL) Icons.Default.ViewStream
+                                    else Icons.Default.VerticalSplit,
+                                    contentDescription = null
+                                )
+                            },
+                            onClick = { menuOpen = false; onToggleSplitOrientation() },
+                            modifier = Modifier.testTag("toggle_split_orientation_button")
+                        )
+                        if (splitOrientation == SplitOrientation.HORIZONTAL) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        if (isResizeMode) stringResource(R.string.action_done_resizing)
+                                        else stringResource(R.string.action_resize_panes)
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Default.DragHandle,
+                                        contentDescription = null
+                                    )
+                                },
+                                onClick = { menuOpen = false; onToggleResizeMode() },
+                                modifier = Modifier.testTag("toggle_resize_mode_button")
                             )
                         }
+                        HorizontalDivider(color = pillColors.borderSubtle)
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.action_themes_menu)) },
+                            leadingIcon = { Icon(Icons.Default.Palette, contentDescription = null) },
+                            onClick = { menuOpen = false; onOpenThemePicker() },
+                            modifier = Modifier.testTag("theme_picker_menu_button")
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.action_dock_mode_menu)) },
+                            leadingIcon = { Icon(Icons.Default.ViewAgenda, contentDescription = null) },
+                            onClick = { menuOpen = false; onOpenDockModeDialog() },
+                            modifier = Modifier.testTag("dock_mode_menu_button")
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.action_recycle_bin)) },
+                            leadingIcon = { Icon(Icons.Default.DeleteOutline, contentDescription = null) },
+                            onClick = { menuOpen = false; onOpenRecycleBin() },
+                            modifier = Modifier.testTag("recycle_bin_button")
+                        )
+                        DropdownMenuItem(
+                            text = { Text(if (isDarkTheme) stringResource(R.string.action_light_theme) else stringResource(R.string.action_dark_theme)) },
+                            leadingIcon = {
+                                Icon(
+                                    if (isDarkTheme) Icons.Default.LightMode else Icons.Default.DarkMode,
+                                    contentDescription = null
+                                )
+                            },
+                            onClick = { menuOpen = false; onToggleTheme() },
+                            modifier = Modifier.testTag("theme_toggle_button")
+                        )
                     }
                 }
             }
-
-            Box {
-                IconButton(
-                    onClick = { menuOpen = true },
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("top_overflow_button")
-                ) {
-                    Surface(
-                        color = pillColors.pill,
-                        shape = CircleShape,
-                        border = BorderStroke(1.dp, pillColors.borderSubtle),
-                        modifier = Modifier.size(36.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Default.MoreVert,
-                                contentDescription = stringResource(R.string.cd_more_options),
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                }
-                DropdownMenu(
-                    expanded = menuOpen,
-                    onDismissRequest = { menuOpen = false },
-                    shape = RoundedCornerShape(24.dp),
-                    containerColor = pillColors.menu,
-                    border = BorderStroke(1.dp, pillColors.borderStrong)
-                ) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.action_add_photos_videos)) },
-                        leadingIcon = { Icon(Icons.Default.PhotoLibrary, contentDescription = null) },
-                        onClick = { menuOpen = false; onQuickAddMedia() },
-                        modifier = Modifier.testTag("quick_add_media_button")
-                    )
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                if (splitOrientation == SplitOrientation.HORIZONTAL) stringResource(R.string.action_top_bottom_panes)
-                                else stringResource(R.string.action_side_by_side_panes)
-                            )
-                        },
-                        leadingIcon = {
-                            Icon(
-                                if (splitOrientation == SplitOrientation.HORIZONTAL) Icons.Default.ViewStream
-                                else Icons.Default.VerticalSplit,
-                                contentDescription = null
-                            )
-                        },
-                        onClick = { menuOpen = false; onToggleSplitOrientation() },
-                        modifier = Modifier.testTag("toggle_split_orientation_button")
-                    )
-                    HorizontalDivider(color = pillColors.borderSubtle)
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.action_themes_menu)) },
-                        leadingIcon = { Icon(Icons.Default.Palette, contentDescription = null) },
-                        onClick = { menuOpen = false; onOpenThemePicker() },
-                        modifier = Modifier.testTag("theme_picker_menu_button")
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.action_dock_mode_menu)) },
-                        leadingIcon = { Icon(Icons.Default.ViewAgenda, contentDescription = null) },
-                        onClick = { menuOpen = false; onOpenDockModeDialog() },
-                        modifier = Modifier.testTag("dock_mode_menu_button")
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.action_recycle_bin)) },
-                        leadingIcon = { Icon(Icons.Default.DeleteOutline, contentDescription = null) },
-                        onClick = { menuOpen = false; onOpenRecycleBin() },
-                        modifier = Modifier.testTag("recycle_bin_button")
-                    )
-                    DropdownMenuItem(
-                        text = { Text(if (isDarkTheme) stringResource(R.string.action_light_theme) else stringResource(R.string.action_dark_theme)) },
-                        leadingIcon = {
-                            Icon(
-                                if (isDarkTheme) Icons.Default.LightMode else Icons.Default.DarkMode,
-                                contentDescription = null
-                            )
-                        },
-                        onClick = { menuOpen = false; onToggleTheme() },
-                        modifier = Modifier.testTag("theme_toggle_button")
-                    )
-                }
-            }
+            HorizontalDivider(thickness = 1.dp, color = pillColors.borderSubtle)
         }
     }
 }
 
 /**
- * Floating frosted-glass bottom dock (or fixed docked row when chosen in Dock Mode).
+ * Compact docked bottom toolbar (default, MP Manager style) or floating pill dock.
  */
 @Composable
 private fun DualBottomActionBar(
@@ -1309,108 +1380,131 @@ private fun DualBottomActionBar(
     var addMenuOpen by remember { mutableStateOf(false) }
     val pillColors = LocalPillUiColors.current
 
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .then(
-                if (isFloatingStyle) {
-                    Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                } else {
-                    Modifier
-                        .windowInsetsPadding(
-                            WindowInsets.navigationBars
-                                .union(WindowInsets.displayCutout)
-                                .only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
-                        )
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                }
-            ),
-        contentAlignment = Alignment.Center
-    ) {
-        Surface(
-            color = if (isFloatingStyle) pillColors.dockSurface else pillColors.pane,
-            shape = CircleShape,
-            shadowElevation = if (isFloatingStyle) 10.dp else 4.dp,
-            border = BorderStroke(1.dp, pillColors.borderStrong)
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+    val barContent: @Composable () -> Unit = {
+        BottomBarIcon(
+            icon = Icons.Default.ArrowUpward,
+            description = stringResource(R.string.cd_go_up_pane, activePaneTitle),
+            tag = "bottom_up",
+            compactFlat = !isFloatingStyle,
+            onClick = onUp
+        )
+        BottomBarIcon(
+            icon = Icons.AutoMirrored.Filled.DriveFileMove,
+            description = stringResource(R.string.cd_copy_move_other_pane),
+            tag = "bottom_transfer",
+            enabled = transferEnabled,
+            highlighted = activeHasSelection && transferEnabled,
+            compactFlat = !isFloatingStyle,
+            onClick = onTransfer
+        )
+        Box(contentAlignment = Alignment.Center) {
+            IconButton(
+                onClick = { addMenuOpen = true },
+                modifier = Modifier
+                    .then(if (isFloatingStyle) Modifier.minimumInteractiveComponentSize() else Modifier.size(40.dp))
+                    .testTag("bottom_add")
             ) {
-                BottomBarIcon(
-                    icon = Icons.Default.ArrowUpward,
-                    description = stringResource(R.string.cd_go_up_pane, activePaneTitle),
-                    tag = "bottom_up",
-                    onClick = onUp
-                )
-                BottomBarIcon(
-                    icon = Icons.AutoMirrored.Filled.DriveFileMove,
-                    description = stringResource(R.string.cd_copy_move_other_pane),
-                    tag = "bottom_transfer",
-                    enabled = transferEnabled,
-                    highlighted = activeHasSelection && transferEnabled,
-                    onClick = onTransfer
-                )
-                Box(contentAlignment = Alignment.Center) {
-                    IconButton(
-                        onClick = { addMenuOpen = true },
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("bottom_add")
-                    ) {
-                        Surface(
-                            color = pillColors.accent,
-                            shape = CircleShape,
-                            shadowElevation = 4.dp,
-                            modifier = Modifier.size(42.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    Icons.Default.Add,
-                                    contentDescription = stringResource(R.string.cd_new_item_pane, activePaneTitle),
-                                    tint = pillColors.onAccent,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                            }
-                        }
-                    }
-                    DropdownMenu(
-                        expanded = addMenuOpen,
-                        onDismissRequest = { addMenuOpen = false },
-                        shape = RoundedCornerShape(24.dp),
-                        containerColor = pillColors.menu,
-                        border = BorderStroke(1.dp, pillColors.borderStrong)
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.action_new_folder)) },
-                            leadingIcon = { Icon(Icons.Default.CreateNewFolder, contentDescription = null) },
-                            onClick = { addMenuOpen = false; onNewFolder() }
-                        )
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.action_new_empty_file)) },
-                            leadingIcon = { Icon(Icons.Default.NoteAdd, contentDescription = null) },
-                            onClick = { addMenuOpen = false; onNewFile() }
-                        )
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.action_import_saf)) },
-                            leadingIcon = { Icon(Icons.Default.FileOpen, contentDescription = null) },
-                            onClick = { addMenuOpen = false; onImportFiles() }
+                Surface(
+                    color = pillColors.accent,
+                    shape = CircleShape,
+                    shadowElevation = if (isFloatingStyle) 4.dp else 0.dp,
+                    modifier = Modifier.size(if (isFloatingStyle) 42.dp else 32.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Default.Add,
+                            contentDescription = stringResource(R.string.cd_new_item_pane, activePaneTitle),
+                            tint = pillColors.onAccent,
+                            modifier = Modifier.size(if (isFloatingStyle) 22.dp else 19.dp)
                         )
                     }
                 }
-                BottomBarIcon(
-                    icon = Icons.Default.SyncAlt,
-                    description = stringResource(R.string.cd_mirror_folder),
-                    tag = "bridge_sync_dir",
-                    onClick = onMirror
+            }
+            DropdownMenu(
+                expanded = addMenuOpen,
+                onDismissRequest = { addMenuOpen = false },
+                shape = RoundedCornerShape(16.dp),
+                containerColor = pillColors.menu,
+                border = BorderStroke(1.dp, pillColors.borderStrong)
+            ) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.action_new_folder)) },
+                    leadingIcon = { Icon(Icons.Default.CreateNewFolder, contentDescription = null) },
+                    onClick = { addMenuOpen = false; onNewFolder() }
                 )
-                BottomBarIcon(
-                    icon = Icons.Default.SwapHoriz,
-                    description = stringResource(R.string.cd_swap_panes),
-                    tag = "swap_panes_button",
-                    onClick = onSwap
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.action_new_empty_file)) },
+                    leadingIcon = { Icon(Icons.Default.NoteAdd, contentDescription = null) },
+                    onClick = { addMenuOpen = false; onNewFile() }
                 )
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.action_import_saf)) },
+                    leadingIcon = { Icon(Icons.Default.FileOpen, contentDescription = null) },
+                    onClick = { addMenuOpen = false; onImportFiles() }
+                )
+            }
+        }
+        BottomBarIcon(
+            icon = Icons.Default.SyncAlt,
+            description = stringResource(R.string.cd_mirror_folder),
+            tag = "bridge_sync_dir",
+            compactFlat = !isFloatingStyle,
+            onClick = onMirror
+        )
+        BottomBarIcon(
+            icon = Icons.Default.SwapHoriz,
+            description = stringResource(R.string.cd_swap_panes),
+            tag = "swap_panes_button",
+            compactFlat = !isFloatingStyle,
+            onClick = onSwap
+        )
+    }
+
+    if (isFloatingStyle) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Surface(
+                color = pillColors.dockSurface,
+                shape = CircleShape,
+                shadowElevation = 10.dp,
+                border = BorderStroke(1.dp, pillColors.borderStrong)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    barContent()
+                }
+            }
+        }
+    } else {
+        Surface(
+            color = pillColors.dockSurface,
+            modifier = Modifier
+                .fillMaxWidth()
+                .windowInsetsPadding(
+                    WindowInsets.navigationBars
+                        .union(WindowInsets.displayCutout)
+                        .only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
+                )
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                HorizontalDivider(thickness = 1.dp, color = pillColors.borderSubtle)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(46.dp)
+                        .padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceEvenly
+                ) {
+                    barContent()
+                }
             }
         }
     }
@@ -1423,6 +1517,7 @@ private fun BottomBarIcon(
     tag: String,
     enabled: Boolean = true,
     highlighted: Boolean = false,
+    compactFlat: Boolean = false,
     onClick: () -> Unit
 ) {
     val pillColors = LocalPillUiColors.current
@@ -1430,64 +1525,108 @@ private fun BottomBarIcon(
         onClick = onClick,
         enabled = enabled,
         modifier = Modifier
-            .minimumInteractiveComponentSize()
+            .then(if (compactFlat) Modifier.size(40.dp) else Modifier.minimumInteractiveComponentSize())
             .testTag(tag)
     ) {
-        Surface(
-            color = if (highlighted) pillColors.accent.copy(alpha = 0.22f) else pillColors.dockBtnBg,
-            shape = CircleShape,
-            border = BorderStroke(
-                width = 1.dp,
-                color = if (highlighted) pillColors.accent else pillColors.borderSubtle
-            ),
-            modifier = Modifier.size(38.dp)
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = description,
-                    tint = when {
-                        !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
-                        highlighted -> pillColors.accent
-                        else -> MaterialTheme.colorScheme.onSurface
-                    },
-                    modifier = Modifier.size(19.dp)
-                )
+        if (compactFlat) {
+            Icon(
+                imageVector = icon,
+                contentDescription = description,
+                tint = when {
+                    !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                    highlighted -> pillColors.accent
+                    else -> MaterialTheme.colorScheme.onSurface
+                },
+                modifier = Modifier.size(20.dp)
+            )
+        } else {
+            Surface(
+                color = if (highlighted) pillColors.accent.copy(alpha = 0.22f) else pillColors.dockBtnBg,
+                shape = CircleShape,
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (highlighted) pillColors.accent else pillColors.borderSubtle
+                ),
+                modifier = Modifier.size(38.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = description,
+                        tint = when {
+                            !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                            highlighted -> pillColors.accent
+                            else -> MaterialTheme.colorScheme.onSurface
+                        },
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
             }
         }
     }
 }
 
 /**
- * Slim vertical divider between the two side-by-side rounded pane capsules.
- * Drag horizontally to resize; tap to reset 50/50 split.
+ * MP-Manager style split divider: a pure 1dp hairline normally, expanding to a
+ * 32dp draggable resize grip when "Resize panes" mode is toggled from the top menu.
  */
 @Composable
 private fun PaneSplitDividerVertical(
+    isResizeMode: Boolean,
     onResetSplitRatio: () -> Unit,
     onDragSplitDelta: (Float) -> Unit
 ) {
     val pillColors = LocalPillUiColors.current
-    Box(
-        modifier = Modifier
-            .fillMaxHeight()
-            .width(8.dp)
-            .pointerInput(Unit) {
-                detectDragGestures { change, dragAmount ->
-                    change.consume()
-                    onDragSplitDelta(dragAmount.x)
-                }
-            }
-            .clickable(interactionSource = null, indication = null) { onResetSplitRatio() },
-        contentAlignment = Alignment.Center
-    ) {
+    if (!isResizeMode) {
         Box(
             modifier = Modifier
-                .width(3.dp)
-                .height(36.dp)
-                .clip(CircleShape)
-                .background(pillColors.borderStrong)
+                .fillMaxHeight()
+                .width(1.dp)
+                .background(pillColors.borderSubtle)
         )
+    } else {
+        Row(
+            modifier = Modifier
+                .fillMaxHeight()
+                .width(32.dp)
+                .background(pillColors.pill)
+                .pointerInput(Unit) {
+                    detectDragGestures { change, dragAmount ->
+                        change.consume()
+                        onDragSplitDelta(dragAmount.x)
+                    }
+                }
+                .clickable(interactionSource = null, indication = null) { onResetSplitRatio() }
+                .testTag("pane_resize_handle"),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .width(1.dp)
+                    .background(pillColors.borderStrong)
+            )
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight(),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(4.dp)
+                        .height(48.dp)
+                        .clip(CircleShape)
+                        .background(pillColors.accent)
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .width(1.dp)
+                    .background(pillColors.borderStrong)
+            )
+        }
     }
 }
 

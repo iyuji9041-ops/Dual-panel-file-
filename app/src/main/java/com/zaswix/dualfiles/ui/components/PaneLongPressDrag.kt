@@ -29,13 +29,15 @@ fun Modifier.paneLongPressDrag(
     containerOriginInRoot: () -> Offset,
     onLongPressItem: (path: String) -> Unit,
     onDragStart: (path: String, rootPoint: Offset) -> Unit,
-    onDragFinished: (dropped: Boolean) -> Unit
+    onDragFinished: (dropped: Boolean) -> Unit,
+    onLongPressNoDrag: ((path: String) -> Unit)? = null
 ): Modifier {
     // The pointerInput block below is created once; these keep it pointed at the newest lambdas.
     val currentOrigin by rememberUpdatedState(containerOriginInRoot)
     val currentLongPress by rememberUpdatedState(onLongPressItem)
     val currentDragStart by rememberUpdatedState(onDragStart)
     val currentFinished by rememberUpdatedState(onDragFinished)
+    val currentLongPressNoDrag by rememberUpdatedState(onLongPressNoDrag)
 
     return this.pointerInput(paneId, dragDropState) {
         val longPressTimeout = viewConfiguration.longPressTimeoutMillis
@@ -65,7 +67,10 @@ fun Modifier.paneLongPressDrag(
 
             val rootDown = currentOrigin() + startLocal
             val path = dragDropState.itemPathAt(paneId, rootDown) ?: return@awaitEachGesture
-            currentLongPress(path)
+            val noDragCallback = currentLongPressNoDrag
+            if (noDragCallback == null) {
+                currentLongPress(path)
+            }
 
             // Phase 2: long press happened. Swallow everything from now on so the row doesn't
             // register a click on release and the list doesn't scroll under the drag.
@@ -81,6 +86,9 @@ fun Modifier.paneLongPressDrag(
                     if (!dragging) {
                         if ((change.position - startLocal).getDistance() > slop) {
                             dragging = true
+                            if (noDragCallback != null) {
+                                currentLongPress(path)
+                            }
                             currentDragStart(path, rootPos)
                         }
                     } else {
@@ -90,6 +98,8 @@ fun Modifier.paneLongPressDrag(
                 if (dragging) {
                     val dropped = dragDropState.endDrag()
                     currentFinished(dropped)
+                } else if (noDragCallback != null) {
+                    noDragCallback(path)
                 }
             } finally {
                 // Coroutine cancelled mid-drag (pane left composition etc.): never leave a ghost drag.

@@ -14,7 +14,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
 /**
- * Six non-neon theme systems modeled after the Floating Dock Prototype.
+ * Seven non-neon theme systems including MP Pure Black (default).
  * Legacy v1.x persisted enum names are mapped in [fromPersisted].
  */
 enum class MaterialPaletteStyle(
@@ -23,6 +23,7 @@ enum class MaterialPaletteStyle(
     val forcesAmoledBlack: Boolean = false,
     val previewColor: Color = Color.Unspecified
 ) {
+    MP_OLED_DARK("MP Pure Black", isLight = false, forcesAmoledBlack = true, previewColor = MpBlackTextPrimary),
     TONAL_SLATE_DARK("Tonal Slate Dark", isLight = false, previewColor = SlateAccentDark),
     FROSTED_OBSIDIAN("Frosted Obsidian", isLight = false, previewColor = ObsidianGlassAccent),
     DAYLIGHT_NEUMORPH("Daylight Neumorph", isLight = true, previewColor = DaylightNeuAccent),
@@ -32,12 +33,12 @@ enum class MaterialPaletteStyle(
 
     companion object {
         fun fromPersisted(raw: String?): MaterialPaletteStyle {
-            if (raw.isNullOrBlank()) return TONAL_SLATE_DARK
+            if (raw.isNullOrBlank()) return MP_OLED_DARK
             return when (raw) {
                 "FROSTED_AMOLED" -> AMOLED_MONOLITH
                 "FROSTED_CHARCOAL" -> TONAL_SLATE_DARK
                 "AMOLED_SLATE" -> FROSTED_OBSIDIAN
-                else -> entries.firstOrNull { it.name == raw } ?: TONAL_SLATE_DARK
+                else -> entries.firstOrNull { it.name == raw } ?: MP_OLED_DARK
             }
         }
     }
@@ -170,7 +171,24 @@ private val AmoledMonolithPillColors = PillUiColors(
     textMuted = AmoledMonoTextMuted
 )
 
-val LocalPillUiColors = staticCompositionLocalOf { SlateDarkPillColors }
+private val MpOledDarkPillColors = PillUiColors(
+    canvas = MpBlackCanvas,
+    pane = MpBlackPane,
+    pill = MpBlackCard,
+    inset = MpBlackInset,
+    menu = MpBlackCard,
+    dockSurface = MpBlackBar,
+    dockBtnBg = MpBlackDockBtn,
+    borderSubtle = MpBlackBorderSubtle,
+    borderStrong = MpBlackBorderStrong,
+    accent = MpBlackAccent,
+    onAccent = MpBlackAccentInk,
+    amberBg = MpBlackFolderBg,
+    amberFg = MpBlackFolderInk,
+    textMuted = MpBlackTextMuted
+)
+
+val LocalPillUiColors = staticCompositionLocalOf { MpOledDarkPillColors }
 
 private fun buildDarkScheme(
     canvas: Color,
@@ -326,6 +344,22 @@ private val AmoledMonolithScheme = buildDarkScheme(
     folderInk = AmoledMonoFolderInk
 )
 
+private val MpOledDarkScheme = buildDarkScheme(
+    canvas = MpBlackCanvas,
+    pane = MpBlackPane,
+    card = MpBlackCard,
+    menu = MpBlackBar,
+    inset = MpBlackInset,
+    borderSubtle = MpBlackBorderSubtle,
+    borderStrong = MpBlackBorderStrong,
+    accent = MpBlackAccent,
+    onAccent = MpBlackAccentInk,
+    textPrimary = MpBlackTextPrimary,
+    textSecondary = MpBlackTextSecondary,
+    folderBg = MpBlackFolderBg,
+    folderInk = MpBlackFolderInk
+)
+
 val AppShapes = Shapes(
     extraSmall = RoundedCornerShape(10.dp),
     small = RoundedCornerShape(12.dp),
@@ -337,7 +371,7 @@ val AppShapes = Shapes(
 @Composable
 fun DualFilesTheme(
     darkTheme: Boolean = !paletteStyle.isLight,
-    paletteStyle: MaterialPaletteStyle = MaterialPaletteStyle.TONAL_SLATE_DARK,
+    paletteStyle: MaterialPaletteStyle = MaterialPaletteStyle.MP_OLED_DARK,
     content: @Composable () -> Unit
 ) {
     val resolvedStyle = when {
@@ -346,6 +380,7 @@ fun DualFilesTheme(
     }
 
     val (colorScheme, pillColors) = when (resolvedStyle) {
+        MaterialPaletteStyle.MP_OLED_DARK -> MpOledDarkScheme to MpOledDarkPillColors
         MaterialPaletteStyle.TONAL_SLATE_DARK -> SlateDarkScheme to SlateDarkPillColors
         MaterialPaletteStyle.FROSTED_OBSIDIAN -> FrostedObsidianScheme to FrostedObsidianPillColors
         MaterialPaletteStyle.DAYLIGHT_NEUMORPH -> DaylightNeuScheme to DaylightNeuPillColors

@@ -32,11 +32,11 @@ data class PersistedAppPrefs(
     val leftPane: PersistedPanePrefs = PersistedPanePrefs(),
     val rightPane: PersistedPanePrefs = PersistedPanePrefs(),
     val darkThemeOverride: Boolean? = true,
-    val paletteStyle: MaterialPaletteStyle = MaterialPaletteStyle.TONAL_SLATE_DARK,
-    val lastDarkPaletteStyle: MaterialPaletteStyle = MaterialPaletteStyle.TONAL_SLATE_DARK,
+    val paletteStyle: MaterialPaletteStyle = MaterialPaletteStyle.MP_OLED_DARK,
+    val lastDarkPaletteStyle: MaterialPaletteStyle = MaterialPaletteStyle.MP_OLED_DARK,
     val splitOrientation: SplitOrientation = SplitOrientation.HORIZONTAL,
     val hasUserOverriddenSplit: Boolean = false,
-    val dockBehaviorMode: DockBehaviorMode = DockBehaviorMode.FLOAT,
+    val dockBehaviorMode: DockBehaviorMode = DockBehaviorMode.DOCKED,
     val newDownloadSeenCutoffMs: Long = 0L,
     val dismissedNewDownloadPaths: Set<String> = emptySet()
 )
@@ -73,7 +73,7 @@ class UserPreferencesStore(private val context: Context) {
             context.dualFilesDataStore.data.map { prefs ->
                 val palette = MaterialPaletteStyle.fromPersisted(prefs[Keys.PALETTE_STYLE])
                 val lastDark = MaterialPaletteStyle.fromPersisted(prefs[Keys.LAST_DARK_PALETTE_STYLE])
-                    .let { if (it.isLight) MaterialPaletteStyle.TONAL_SLATE_DARK else it }
+                    .let { if (it.isLight) MaterialPaletteStyle.MP_OLED_DARK else it }
                 PersistedAppPrefs(
                     leftPane = PersistedPanePrefs(
                         currentPath = prefs[Keys.LEFT_PATH],

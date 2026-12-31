@@ -203,8 +203,12 @@ class DataSafetyFixesTest {
     }
 
     @Test
-    fun paletteStyle_supportsAllSixThemesAndMigratesLegacyNames() {
-        assertEquals(6, com.zaswix.dualfiles.ui.theme.MaterialPaletteStyle.entries.size)
+    fun paletteStyle_supportsAllSevenThemesAndMigratesLegacyNames() {
+        assertEquals(7, com.zaswix.dualfiles.ui.theme.MaterialPaletteStyle.entries.size)
+        assertEquals(
+            com.zaswix.dualfiles.ui.theme.MaterialPaletteStyle.MP_OLED_DARK,
+            com.zaswix.dualfiles.ui.theme.MaterialPaletteStyle.fromPersisted(null)
+        )
         assertEquals(
             com.zaswix.dualfiles.ui.theme.MaterialPaletteStyle.AMOLED_MONOLITH,
             com.zaswix.dualfiles.ui.theme.MaterialPaletteStyle.fromPersisted("FROSTED_AMOLED")
@@ -345,5 +349,57 @@ class DataSafetyFixesTest {
         val largeDetails = repo.inspectFileDetails(large.absolutePath).getOrThrow()
         assertFalse("Files > 64 KB must be read-only to avoid silent truncation", largeDetails.isEditableText)
         assertEquals(70 * 1024, largeDetails.readableTextContent?.length)
+    }
+
+    // ---- v1.5.0 backend safety tests (MP-Manager audit inspired) ----
+
+    @Test
+    fun normalizeStoragePath_handlesAliasesAndTrailingSlashes() {
+        assertEquals("/storage/emulated/0", FileRepository.normalizeStoragePath("/sdcard"))
+        assertEquals("/storage/emulated/0", FileRepository.normalizeStoragePath("/sdcard/"))
+        assertEquals("/storage/emulated/0/Download", FileRepository.normalizeStoragePath("/sdcard/Download///"))
+        assertEquals("/storage/emulated/0/DCIM", FileRepository.normalizeStoragePath("/data/media/0/DCIM/"))
+        assertEquals("/storage/emulated/10/Documents", FileRepository.normalizeStoragePath("/data/media/10/Documents/"))
+    }
+
+    @Test
+    fun trashAndDeleteGuards_blockVolumeRootAndTrashTreeAndCreateNoMedia() = runTest {
+        val sample = File(tempVolume, "safe_doc.txt").apply { writeText("hello") }
+        val moved = repo.moveToTrash(listOf(sample.absolutePath)).getOrThrow()
+        assertEquals(1, moved)
+
+        val trashRoot = File(tempVolume, ".dualfiles_trash")
+        assertTrue("Recycle bin must contain .nomedia marker", File(trashRoot, ".nomedia").exists())
+
+        // Volume root must never be trashed, deleted, or moved
+        val trashVolRes = repo.moveToTrash(listOf(tempVolume.absolutePath))
+        assertTrue("moveToTrash must reject volume root", trashVolRes.isFailure)
+        assertTrue(trashVolRes.exceptionOrNull() is SecurityException)
+
+        val delVolRes = repo.deleteItems(listOf(tempVolume.absolutePath)).getOrThrow()
+        assertEquals(0, delVolRes.deletedCount)
+        assertEquals(1, delVolRes.failedItems.size)
+        assertTrue(tempVolume.exists())
+
+        // Recycle Bin itself and entries inside it must be blocked from move/trash/delete
+        val trashTrashRes = repo.moveToTrash(listOf(trashRoot.absolutePath))
+        assertTrue("moveToTrash must reject .dualfiles_trash", trashTrashRes.isFailure)
+        assertTrue(trashTrashRes.exceptionOrNull() is SecurityException)
+
+        val delTrashRes = repo.deleteItems(listOf(trashRoot.absolutePath)).getOrThrow()
+        assertEquals(0, delTrashRes.deletedCount)
+        assertTrue(trashRoot.exists())
+
+        val targetDir = File(tempVolume, "move_target").apply { mkdirs() }
+        val moveTrashRes = repo.transferItems(
+            sourcePaths = listOf(trashRoot.absolutePath),
+            targetDirPath = targetDir.absolutePath,
+            actionMode = com.zaswix.dualfiles.model.DropActionMode.MOVE
+        ).getOrThrow()
+        assertEquals(
+            com.zaswix.dualfiles.model.ItemTransferStatus.SKIPPED,
+            moveTrashRes.results.single().status
+        )
+        assertTrue(trashRoot.exists())
     }
 }

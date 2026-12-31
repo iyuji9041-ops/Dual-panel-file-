@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.5.0] - 2026-12-31
+
+### Added
+- **MP Pure Black (`MP_OLED_DARK`) theme** as default (`#000000` canvas, `#080808` panes, `#0A0A0A` bars, `#242424` hairline dividers, `#5E5E5E` strong outline, `#FFFFFF` accent, warm amber folder icons). Total themes updated to 7.
+- **Option A maximum-space edge-to-edge layout**: `0dp` outer padding, flat `0dp`-radius panes and rows, `1dp` center hairline divider, compact single-line pane headers with a `2dp` top active bar (replaces the bulky `"Active"` text pill), compact `42dp` top bar and docked `46dp` bottom bar.
+- **Toggleable "Resize panes" mode** in the top overflow menu: expands the `1dp` divider into a draggable `32dp` grip with a floating `50/50 · Done` pill.
+- **Extension-preserving middle ellipsis** (`FileNameEllipsizer.kt`) so trailing extensions (`.apk`, `.mp4`, `.zip`) stay visible on narrow dual panes.
+- **Per-row `⋮` removed**: long-press and release opens the full item context menu, while long-press and move still starts drag-and-drop; tapping the icon toggles selection.
+
+### Security & Data Safety
+- Added `.nomedia` marker creation inside `.dualfiles_trash` roots so trashed media does not pollute the gallery.
+- Added `isProtectedOrTrashPath()` guards across `moveToTrash()`, `deleteItems()`, and `transferItems(MOVE)` to block deleting or moving volume roots, app-private roots, `.dualfiles_trash`, anything inside it, or any ancestor containing it.
+- Added `FileRepository.normalizeStoragePath()` (`/sdcard`, `/data/media/0`, trailing slashes) used by both path safety checks and `OperationManager.canonicalOf()`.
+- Added `fsync` in `writeMetaAtomically()` for crash-safe Recycle Bin metadata writes and busy-path overlap guard in `deleteItemsInPane()`.
+
 ## [1.4.0] - 2026-12-20
 
 ### Changed (daily-use)
